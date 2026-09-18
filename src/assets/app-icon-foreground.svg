@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Rapport de stage">
+  <path d="M277 170h360l130 130v526c0 42-34 76-76 76H277c-42 0-76-34-76-76V246c0-42 34-76 76-76Z" fill="#fffaf3" stroke="#30251b" stroke-width="32" stroke-linejoin="round"/>
+  <path d="M637 170v126c0 20 16 36 36 36h94Z" fill="#ead7b5" stroke="#30251b" stroke-width="32" stroke-linejoin="round"/>
+  <rect x="320" y="430" width="376" height="32" rx="16" fill="#2f605b"/>
+  <rect x="320" y="520" width="308" height="32" rx="16" fill="#8b6a3d"/>
+  <rect x="320" y="610" width="246" height="32" rx="16" fill="#d2a24c"/>
+  <circle cx="680" cy="694" r="118" fill="#2f605b" stroke="#30251b" stroke-width="30"/>
+  <path d="m624 694 36 38 78-86" fill="none" stroke="#fffaf3" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

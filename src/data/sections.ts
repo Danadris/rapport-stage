@@ -1,24 +1,4 @@
-import type { Rapport } from '../types'
-
-export type StepKind = 'couverture' | 'entreprise' | 'presentation' | 'activites' | 'notes'
-
-export interface NoteField {
-  id: string
-  label: string
-  hint?: string
-  placeholder: string
-  examples: string[]
-}
-
-export interface WizardStep {
-  id: string
-  numero: string
-  titre: string
-  sousTitre: string
-  consigne: string
-  kind: StepKind
-  fields: NoteField[]
-}
+import type { NoteField, Rapport, WizardStep } from '../types'
 
 const F = (
   id: string,
@@ -118,8 +98,18 @@ export const WIZARD_STEPS: WizardStep[] = [
     fields: [],
   },
   {
-    id: 'activites',
+    id: 'organigramme',
     numero: '06',
+    titre: 'Organigramme',
+    sousTitre: 'Structure de l\'entreprise',
+    consigne:
+      'Renseignez les postes et la hiérarchie de l\'entreprise d\'accueil. Vous pouvez utiliser l\'IA pour générer automatiquement la structure à partir des informations de l\'entreprise.',
+    kind: 'organigramme',
+    fields: [],
+  },
+  {
+    id: 'activites',
+    numero: '07',
     titre: 'Activités et équipements',
     sousTitre: 'Section obligatoire',
     consigne:
@@ -129,7 +119,7 @@ export const WIZARD_STEPS: WizardStep[] = [
   },
   {
     id: 'contexte',
-    numero: '07',
+    numero: '08',
     titre: 'Contexte du stage',
     sousTitre: 'Section obligatoire',
     consigne:
@@ -150,7 +140,7 @@ export const WIZARD_STEPS: WizardStep[] = [
   },
   {
     id: 'objectifs',
-    numero: '08',
+    numero: '09',
     titre: 'Objectifs du stage',
     sousTitre: 'Section obligatoire',
     consigne:
@@ -171,7 +161,7 @@ export const WIZARD_STEPS: WizardStep[] = [
   },
   {
     id: 'deroulement',
-    numero: '09',
+    numero: '10',
     titre: 'Déroulement du stage',
     sousTitre: 'Section obligatoire',
     consigne:
@@ -203,7 +193,7 @@ export const WIZARD_STEPS: WizardStep[] = [
   },
   {
     id: 'taches',
-    numero: '10',
+    numero: '11',
     titre: 'Tâches effectuées',
     sousTitre: 'Section obligatoire',
     consigne:
@@ -242,8 +232,18 @@ export const WIZARD_STEPS: WizardStep[] = [
     ],
   },
   {
+    id: 'fiche-technique',
+    numero: '11b',
+    titre: 'Fiches techniques',
+    sousTitre: 'Recettes & techniques',
+    consigne:
+      'Présentez une ou plusieurs fiches techniques de produits réalisés pendant votre stage : ingrédients, matériel, étapes de réalisation. Chaque fiche occupe une page dans votre rapport.',
+    kind: 'fiche-technique',
+    fields: [],
+  },
+  {
     id: 'bilan',
-    numero: '11',
+    numero: '12',
     titre: 'Bilan personnel',
     sousTitre: 'Section obligatoire',
     consigne:
@@ -271,7 +271,7 @@ export const WIZARD_STEPS: WizardStep[] = [
   },
   {
     id: 'conclusion',
-    numero: '12',
+    numero: '13',
     titre: 'Conclusion & finitions',
     sousTitre: 'Sections finales',
     consigne:
@@ -304,10 +304,13 @@ export const WIZARD_STEPS: WizardStep[] = [
   },
 ]
 
-export const stepById = (id: string): WizardStep | undefined =>
-  WIZARD_STEPS.find((s) => s.id === id)
+export const stepById = (id: string, steps = WIZARD_STEPS): WizardStep | undefined =>
+  steps.find((s) => s.id === id)
 
-export function progressOf(rapport: Rapport): { done: number; total: number; ratio: number } {
+export function progressOf(
+  rapport: Rapport,
+  steps = WIZARD_STEPS,
+): { done: number; total: number; ratio: number } {
   let total = 0
   let done = 0
   const c = rapport.couverture
@@ -320,7 +323,15 @@ export function progressOf(rapport: Rapport): { done: number; total: number; rat
   const entFields = [e.nom, e.historique, e.secteurActivite]
   total += entFields.length
   done += entFields.filter((v) => v && v.trim() !== '').length
-  for (const step of WIZARD_STEPS) {
+  for (const step of steps) {
+    if (step.kind === 'organigramme') {
+      total++
+      if ((rapport.organigramme?.nodes?.length ?? 0) > 0) done++
+    }
+    if (step.kind === 'fiche-technique') {
+      total++
+      if ((rapport.ficheTechniques?.filter(f => f.nom.trim() !== '').length ?? 0) > 0) done++
+    }
     if (step.kind === 'notes') {
       for (const field of step.fields) {
         if (field.hint === 'Optionnel') continue

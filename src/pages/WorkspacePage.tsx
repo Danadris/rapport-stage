@@ -6,10 +6,15 @@ import { CouvertureStep } from '../components/steps/CouvertureStep'
 import { EntrepriseFieldsStep, type EntFieldDef } from '../components/steps/EntrepriseFieldsStep'
 import { EntrepriseStep } from '../components/steps/EntrepriseStep'
 import { NotesStep } from '../components/steps/NotesStep'
+import { OrganigrammeStep } from '../components/steps/OrganigrammeStep'
+import { FicheTechniqueStep } from '../components/steps/FicheTechniqueStep'
 import { PreviewA4 } from '../components/PreviewA4'
 import { progressOf, stepById, WIZARD_STEPS } from '../data/sections'
 import { getRapport, persistRapport } from '../lib/storage'
-import type { Couverture, Entreprise, Rapport, SectionImage, RapportStyle } from '../types'
+import { persistReport as persistReportV3, buildReportMeta, buildReportData } from '../lib/storageV3'
+import { revokeReportUrls } from '../lib/imageRuntime'
+import type { Couverture, Entreprise, Rapport, SectionImage, RapportStyle, Organigramme, FicheTechnique, WizardStep, MaterielItem } from '../types'
+import { emptyCouverture } from '../types'
 import { Button, Eyebrow, SkeletonRow } from '../components/ui'
 import { cx } from '../lib/cx'
 import { exportToPdf } from '../lib/exportPdf'
@@ -35,25 +40,76 @@ export function WorkspacePage() {
   const [stepId, setStepId] = useState('couverture')
   const [mode, setMode] = useState<'edition' | 'apercu'>('edition')
   const [zoom, setZoom] = useState(100)
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth < 768)
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
+  }, [])
   const saveTimer = useRef<number | undefined>(undefined)
   const saveSeq = useRef(0)
 
   const historyRef = useRef<Rapport[]>([])
   const futureRef = useRef<Rapport[]>([])
+  const imageLiveUrls = useRef(new Map<string, string>())
+  const lastEditTime = useRef(0)
   const loadingRapport = Boolean(id && loadedRapportId !== id)
 
-  const setRapportWithHistory = (updater: Rapport | ((prev: Rapport | null) => Rapport | null)) => {
+  // Strips large Base64 binary strings from history snapshots to prevent RAM leaks
+  const stripBinaryForHistory = (r: Rapport): Rapport => {
+    if (!r.images) return r
+    const lightImages: Record<string, SectionImage[]> = {}
+    for (const [sectionId, imgs] of Object.entries(r.images)) {
+      lightImages[sectionId] = imgs.map((img) => {
+        // Cache the live URL so it can be restored on undo/redo
+        if (img.dataUrl) imageLiveUrls.current.set(img.id, img.dataUrl)
+        return {
+          ...img,
+          dataUrl: img.dataUrl.startsWith('data:') ? '' : img.dataUrl,
+        }
+      })
+    }
+    return { ...r, images: lightImages }
+  }
+
+  // Restores live image URLs into a snapshot retrieved from undo/redo
+  const restoreLiveImages = (r: Rapport): Rapport => {
+    if (!r.images) return r
+    const restoredImages: Record<string, SectionImage[]> = {}
+    for (const [sectionId, imgs] of Object.entries(r.images)) {
+      restoredImages[sectionId] = imgs.map((img) => {
+        if (!img.dataUrl && imageLiveUrls.current.has(img.id)) {
+          return { ...img, dataUrl: imageLiveUrls.current.get(img.id)! }
+        }
+        return img
+      })
+    }
+    return { ...r, images: restoredImages }
+  }
+
+  const setRapportWithHistory = (
+    updater: Rapport | ((prev: Rapport | null) => Rapport | null),
+    options?: { isTextKeystroke?: boolean }
+  ) => {
     setRapport((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater
       if (prev && next && prev !== next) {
-        historyRef.current = [...historyRef.current.slice(-29), prev]
-        futureRef.current = []
-        setCanUndo(true)
-        setCanRedo(false)
+        const now = Date.now()
+        const isCoalescing = options?.isTextKeystroke && now - lastEditTime.current < 600
+
+        if (!isCoalescing) {
+          // Never duplicate large binary data in history
+          historyRef.current = [...historyRef.current.slice(-49), stripBinaryForHistory(prev)]
+          futureRef.current = []
+          setCanUndo(true)
+          setCanRedo(false)
+        }
+        lastEditTime.current = now
         setSaveStatus('saving')
       }
       return next
@@ -85,32 +141,34 @@ export function WorkspacePage() {
 
     return () => {
       cancelled = true
+      // Revoke active Object URLs when leaving workspace to prevent memory leaks
+      revokeReportUrls(id)
     }
   }, [id])
 
   const undo = () => {
     if (historyRef.current.length === 0) return
     setRapport((prev) => {
-      const previous = historyRef.current[historyRef.current.length - 1]
+      const previousRaw = historyRef.current[historyRef.current.length - 1]
       historyRef.current = historyRef.current.slice(0, -1)
-      if (prev) futureRef.current = [prev, ...futureRef.current]
+      if (prev) futureRef.current = [stripBinaryForHistory(prev), ...futureRef.current]
       setCanUndo(historyRef.current.length > 0)
       setCanRedo(true)
       setSaveStatus('saving')
-      return previous
+      return restoreLiveImages(previousRaw)
     })
   }
 
   const redo = () => {
     if (futureRef.current.length === 0) return
     setRapport((prev) => {
-      const next = futureRef.current[0]
+      const nextRaw = futureRef.current[0]
       futureRef.current = futureRef.current.slice(1)
-      if (prev) historyRef.current = [...historyRef.current, prev]
+      if (prev) historyRef.current = [...historyRef.current, stripBinaryForHistory(prev)]
       setCanUndo(true)
       setCanRedo(futureRef.current.length > 0)
       setSaveStatus('saving')
-      return next
+      return restoreLiveImages(nextRaw)
     })
   }
 
@@ -128,6 +186,7 @@ export function WorkspacePage() {
     window.clearTimeout(saveTimer.current)
     const seq = ++saveSeq.current
     saveTimer.current = window.setTimeout(() => {
+      // V1 save (primary — workspace still loads from V1)
       void persistRapport(rapport)
         .then(() => {
           if (saveSeq.current === seq) setSaveStatus('saved')
@@ -135,6 +194,17 @@ export function WorkspacePage() {
         .catch(() => {
           if (saveSeq.current === seq) setSaveStatus('error')
         })
+
+      // V3 dual-write (fire-and-forget, keeps V3 stores in sync)
+      try {
+        const meta = buildReportMeta(rapport)
+        const data = buildReportData(rapport, (rapport.images as any) ?? {})
+        void persistReportV3(data, meta).catch(() => {
+          // V3 write failure is non-critical during dual-write phase
+        })
+      } catch {
+        // Never let V3 errors affect the V1 save path
+      }
     }, 400)
     return () => window.clearTimeout(saveTimer.current)
   }, [rapport, loadingRapport, saveStatus])
@@ -153,17 +223,63 @@ export function WorkspacePage() {
   }
   if (!rapport) return <Navigate to="/" replace />
 
-  const step = stepById(stepId) ?? WIZARD_STEPS[0]
-  const stepIndex = WIZARD_STEPS.findIndex((s) => s.id === step.id)
-  const prev = WIZARD_STEPS[stepIndex - 1]
-  const next = WIZARD_STEPS[stepIndex + 1]
-  const { ratio } = progressOf(rapport)
+  const activeSteps = rapport.customSteps ?? WIZARD_STEPS
+  const step = stepById(stepId, activeSteps) ?? activeSteps[0]
+  const stepIndex = activeSteps.findIndex((s) => s.id === step.id)
+  const prev = activeSteps[stepIndex - 1]
+  const next = activeSteps[stepIndex + 1]
+  const { ratio } = progressOf(rapport, activeSteps)
 
   const patchCouverture = (patch: Partial<Couverture>) =>
-    setRapportWithHistory((r) => (r ? { ...r, couverture: { ...r.couverture, ...patch }, updatedAt: Date.now() } : r))
+    setRapportWithHistory(
+      (r) => (r ? { ...r, couverture: { ...r.couverture, ...patch }, updatedAt: Date.now() } : r),
+      { isTextKeystroke: true },
+    )
 
   const patchEntreprise = (patch: Partial<Entreprise>) =>
-    setRapportWithHistory((r) => (r ? { ...r, entreprise: { ...r.entreprise, ...patch }, updatedAt: Date.now() } : r))
+    setRapportWithHistory(
+      (r) => (r ? { ...r, entreprise: { ...r.entreprise, ...patch }, updatedAt: Date.now() } : r),
+      { isTextKeystroke: true },
+    )
+
+  const patchOrganigramme = (organigramme: Organigramme, key?: string) =>
+    setRapportWithHistory(
+      (r) => {
+        if (!r) return r
+        return {
+          ...r,
+          organigramme,
+          ...(key ? { organigrammes: { ...(r.organigrammes ?? {}), [key]: organigramme } } : {}),
+          updatedAt: Date.now(),
+        }
+      },
+    )
+
+  const patchFicheTechniques = (fiches: FicheTechnique[]) =>
+    setRapportWithHistory(
+      (r) => (r ? { ...r, ficheTechniques: fiches, updatedAt: Date.now() } : r),
+    )
+
+  const patchMateriels = (materiels: MaterielItem[]) =>
+    setRapportWithHistory(
+      (r) => (r ? { ...r, materiels, updatedAt: Date.now() } : r),
+    )
+
+  const patchFicheTechnique = (ficheId: string, patch: Partial<FicheTechnique>) =>
+    setRapportWithHistory((r) =>
+      r
+        ? {
+            ...r,
+            ficheTechniques: (r.ficheTechniques ?? []).map((fiche) =>
+              fiche.id === ficheId ? { ...fiche, ...patch } : fiche,
+            ),
+            updatedAt: Date.now(),
+          }
+        : r,
+    )
+
+  const setFicheImages = (ficheId: string, imgs: SectionImage[]) =>
+    setImages(`fiche-technique-${ficheId}`, imgs)
 
   const patchStyle = (patch: Partial<RapportStyle>) =>
     setRapportWithHistory((r) =>
@@ -184,17 +300,19 @@ export function WorkspacePage() {
     )
 
   const setNote = (fieldId: string, value: string) =>
-    setRapportWithHistory((r) =>
-      r
-        ? {
-            ...r,
-            sections: {
-              ...r.sections,
-              [step.id]: { ...(r.sections[step.id] ?? {}), [fieldId]: value },
-            },
-            updatedAt: Date.now(),
-          }
-        : r,
+    setRapportWithHistory(
+      (r) =>
+        r
+          ? {
+              ...r,
+              sections: {
+                ...r.sections,
+                [step.id]: { ...(r.sections[step.id] ?? {}), [fieldId]: value },
+              },
+              updatedAt: Date.now(),
+            }
+          : r,
+      { isTextKeystroke: true },
     )
 
   const setGeneratedNote = (fieldId: string, value: string) =>
@@ -210,6 +328,222 @@ export function WorkspacePage() {
           }
         : r,
     )
+
+  /** Copies the official plan into customSteps so the user can edit/add/delete sections. */
+  const materializeSteps = (): WizardStep[] =>
+    WIZARD_STEPS.map((s) => ({ ...s, fields: s.fields.map((f) => ({ ...f })) }))
+
+  const handleAddStep = () => {
+    const working = rapport.customSteps ?? materializeSteps()
+    const id = crypto.randomUUID()
+    const newStep = {
+      id: `custom-${id}`,
+      numero: String(working.length + 1).padStart(2, '0'),
+      titre: `Nouvelle section`,
+      sousTitre: 'Section personnalisée',
+      consigne: 'Décrivez librement le contenu de cette section.',
+      kind: 'notes' as const,
+      fields: [
+        {
+          id: 'contenu',
+          label: 'Nouvelle section',
+          placeholder: 'Vos notes pour cette section…',
+          examples: [],
+        },
+      ],
+    }
+    setRapportWithHistory((r) => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      return { ...r, customSteps: [...steps, newStep], updatedAt: Date.now() }
+    })
+    setStepId(newStep.id)
+  }
+
+  const handleDeleteStep = (stepIdToDelete: string) => {
+    const base = rapport.customSteps ?? materializeSteps()
+    const stepIdx = base.findIndex(s => s.id === stepIdToDelete)
+    if (stepIdx === -1) return
+    
+    // Redirect if we are deleting the current step
+    if (stepIdToDelete === step.id) {
+       const prevStep = base[stepIdx - 1]
+       if (prevStep) setStepId(prevStep.id)
+    }
+
+    setRapportWithHistory((r) => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const updatedSteps = steps.filter(s => s.id !== stepIdToDelete)
+      // Renumber remaining steps (skipping the 2 fixed steps)
+      for (let i = 2; i < updatedSteps.length; i++) {
+        updatedSteps[i].numero = String(i + 1).padStart(2, '0')
+      }
+      return { ...r, customSteps: updatedSteps, updatedAt: Date.now() }
+    })
+  }
+
+  const handleRenameStep = (stepId: string, newTitle: string) => {
+    setRapportWithHistory(r => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const isOrg = newTitle.toLowerCase().includes('organigramme')
+      const updated = steps.map(s => s.id === stepId ? { 
+        ...s, 
+        titre: newTitle,
+        ...(isOrg ? { kind: 'organigramme' as const } : {}),
+      } : s)
+      return { ...r, customSteps: updated, updatedAt: Date.now() }
+    })
+  }
+
+  const handleToggleStepKind = (stepId: string, kind: 'notes' | 'organigramme') => {
+    setRapportWithHistory(r => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const updated = steps.map(s => {
+        if (s.id !== stepId) return s
+        return {
+          ...s,
+          kind,
+          fields: kind === 'notes' && s.fields.length === 0
+            ? [{ id: 'contenu', label: s.titre, placeholder: 'Vos notes pour cette section…', examples: [] }]
+            : s.fields,
+        }
+      })
+      return { ...r, customSteps: updated, updatedAt: Date.now() }
+    })
+  }
+
+  const handleFieldOrganigrammeChange = (fieldId: string, org: Organigramme) => {
+    setRapportWithHistory((r) => {
+      if (!r) return r
+      return {
+        ...r,
+        organigramme: org,
+        organigrammes: {
+          ...(r.organigrammes ?? {}),
+          [fieldId]: org,
+        },
+        updatedAt: Date.now(),
+      }
+    })
+  }
+
+  const handleToggleFieldMode = (stepId: string, fieldId: string, isOrg: boolean) => {
+    setRapportWithHistory(r => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const updated = steps.map(s => {
+        if (s.id !== stepId) return s
+        return {
+          ...s,
+          fields: s.fields.map(f => f.id === fieldId ? { ...f, isOrganigramme: isOrg } : f)
+        }
+      })
+      return { ...r, customSteps: updated, updatedAt: Date.now() }
+    })
+  }
+
+  const handleAddSubSection = (stepId: string) => {
+    setRapportWithHistory(r => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const updated = steps.map(s => {
+        if (s.id !== stepId) return s
+        const newFieldId = crypto.randomUUID()
+        return {
+          ...s,
+          fields: [
+            ...s.fields,
+            {
+              id: newFieldId,
+              label: 'Nouveau sous-titre',
+              placeholder: 'Vos notes pour cette section…',
+              examples: [],
+            }
+          ]
+        }
+      })
+      return { ...r, customSteps: updated, updatedAt: Date.now() }
+    })
+  }
+
+  const handleDeleteSubSection = (stepId: string, fieldId: string) => {
+    setRapportWithHistory(r => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const updated = steps.map(s => {
+        if (s.id !== stepId) return s
+        return { ...s, fields: s.fields.filter(f => f.id !== fieldId && f.parentId !== fieldId) }
+      })
+      return { ...r, customSteps: updated, updatedAt: Date.now() }
+    })
+  }
+
+  const handleRenameSubSection = (stepId: string, fieldId: string, newLabel: string) => {
+    setRapportWithHistory(r => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const isOrg = newLabel.toLowerCase().includes('organigramme')
+      const updated = steps.map(s => {
+        if (s.id !== stepId) return s
+        return {
+          ...s,
+          fields: s.fields.map(f => {
+            if (f.id !== fieldId) return f
+            return {
+              ...f,
+              label: newLabel,
+              ...(isOrg ? { isOrganigramme: true } : {}),
+            }
+          })
+        }
+      })
+      return { ...r, customSteps: updated, updatedAt: Date.now() }
+    })
+  }
+
+  const handleAddLevel3Item = (stepId: string, parentFieldId: string) => {
+    setRapportWithHistory(r => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const updated = steps.map(s => {
+        if (s.id !== stepId) return s
+        const children = s.fields.filter(f => f.parentId === parentFieldId)
+        const letter = String.fromCharCode(97 + children.length) // a, b, c...
+        const prefix = `${letter}/`
+        return {
+          ...s,
+          fields: [
+            ...s.fields,
+            {
+              id: crypto.randomUUID(),
+              label: '',
+              placeholder: 'Vos notes pour ce point…',
+              examples: [],
+              parentId: parentFieldId,
+              prefix,
+            }
+          ]
+        }
+      })
+      return { ...r, customSteps: updated, updatedAt: Date.now() }
+    })
+  }
+
+  const handleDeleteLevel3Item = (stepId: string, fieldId: string) => {
+    setRapportWithHistory(r => {
+      if (!r) return r
+      const steps = r.customSteps ? r.customSteps : materializeSteps()
+      const updated = steps.map(s => {
+        if (s.id !== stepId) return s
+        return { ...s, fields: s.fields.filter(f => f.id !== fieldId) }
+      })
+      return { ...r, customSteps: updated, updatedAt: Date.now() }
+    })
+  }
+
 
   const setImages = (sectionId: string, imgs: SectionImage[]) =>
     setRapportWithHistory((r) =>
@@ -246,14 +580,62 @@ export function WorkspacePage() {
         const newSectionsGenerated = { ...r.sectionsGenerated }
         if (newSectionsGenerated) delete newSectionsGenerated[step.id]
         const newImages = { ...r.images }
-        if (newImages) delete newImages[step.id]
+        delete newImages[step.id]
+        if (step.kind === 'fiche-technique') {
+          for (const key of Object.keys(newImages)) {
+            if (key.startsWith('fiche-technique-')) delete newImages[key]
+          }
+        }
+
+        let newCouverture = r.couverture
+        let newEntreprise = r.entreprise
+        let newOrganigramme = r.organigramme
+        let newFiches = r.ficheTechniques
+        let newMateriels = r.materiels
+
+        if (step.kind === 'couverture') {
+          newCouverture = emptyCouverture()
+        } else if (step.kind === 'entreprise') {
+          newEntreprise = {
+            ...newEntreprise,
+            nom: '',
+            ville: '',
+            sourceRecherche: null,
+            logoDataUrl: undefined,
+          }
+        } else if (step.kind === 'organigramme') {
+          newOrganigramme = { nodes: [] }
+        } else if (step.kind === 'fiche-technique') {
+          newFiches = []
+          newMateriels = []
+        } else if (step.kind === 'presentation') {
+          newEntreprise = {
+            ...newEntreprise,
+            organismeAccueil: '',
+            historique: '',
+            secteurActivite: '',
+            missionsValeurs: '',
+          }
+        } else if (step.kind === 'activites') {
+          newEntreprise = {
+            ...newEntreprise,
+            activitesPrincipales: '',
+            equipements: '',
+            technologies: '',
+          }
+        }
 
         return {
           ...r,
+          couverture: newCouverture,
+          entreprise: newEntreprise,
+          organigramme: newOrganigramme,
+          ficheTechniques: newFiches,
+          materiels: newMateriels,
           sections: newSections,
           sectionsGenerated: newSectionsGenerated,
           images: newImages,
-          updatedAt: Date.now()
+          updatedAt: Date.now(),
         }
       })
     }
@@ -264,14 +646,22 @@ export function WorkspacePage() {
     setIsMobileMenuOpen(false)
     if (mode === 'apercu') {
       setTimeout(() => {
-        const targetId = id === 'entreprise' ? 'presentation' : id
-        const el = document.querySelector(`[data-part="${targetId}"]`)
-        if (el) {
-          // Adjust for the sticky toolbar (top-[6.5rem] is roughly 104px, let's offset by a bit more)
-          const y = el.getBoundingClientRect().top + window.scrollY - 120
-          window.scrollTo({ top: y, behavior: 'smooth' })
+        let targetId = id === 'entreprise' ? 'presentation' : id
+        let candidates = Array.from(document.querySelectorAll<HTMLElement>(`[data-part="${targetId}"]`))
+        if (candidates.length === 0 && id === 'entreprise') {
+          targetId = id
+          candidates = Array.from(document.querySelectorAll<HTMLElement>(`[data-part="${targetId}"]`))
         }
-      }, 10)
+        if (id === 'fiche-technique') {
+          candidates = Array.from(document.querySelectorAll<HTMLElement>(`[data-part^="fiche-technique-"]`))
+        }
+        const el = candidates.find((node) => node.offsetParent !== null) ?? candidates[0]
+        if (el) {
+          // Adjust for the sticky toolbar (top-14 is roughly 56px, plus header is 56px => 112px, offset 120px)
+          const y = el.getBoundingClientRect().top + window.scrollY - 120
+          window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' })
+        }
+      }, 50)
     }
   }
 
@@ -296,6 +686,13 @@ export function WorkspacePage() {
         }
       }
     }
+    // organigramme
+    if (rapport.organigramme?.nodes) {
+      for (const n of rapport.organigramme.nodes) {
+        if (n.title) texts.push(n.title)
+        if (n.name && n.name !== '—') texts.push(n.name)
+      }
+    }
     return texts.join(' ').split(/\s+/).filter(Boolean).length
   })()
 
@@ -304,13 +701,19 @@ export function WorkspacePage() {
       {isMobileMenuOpen && (
         <div className="fixed inset-0 z-40 bg-black/20 md:hidden" onClick={() => setIsMobileMenuOpen(false)} />
       )}
-      <aside className={cx(
-        "fixed inset-y-0 left-0 z-50 w-[264px] shrink-0 flex-col border-r border-line bg-cream px-3 py-2 md:sticky md:top-14 md:z-auto md:h-[calc(100vh-3.5rem)] md:bg-transparent md:flex",
-        isMobileMenuOpen ? "flex" : "hidden"
-      )}>
+      <aside
+        className={cx(
+          "fixed inset-y-0 left-0 z-50 w-[264px] shrink-0 flex-col border-r border-line bg-cream px-3 md:sticky md:top-14 md:z-auto md:h-[calc(100vh-3.5rem)] md:bg-transparent md:flex md:py-2",
+          isMobileMenuOpen ? "flex" : "hidden"
+        )}
+        style={isMobileMenuOpen ? {
+          paddingTop: 'calc(0.5rem + env(safe-area-inset-top, 0px))',
+          paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))',
+        } : undefined}
+      >
         <div className="flex items-center justify-between px-3 pt-2 pb-3 md:hidden">
           <Eyebrow>Menu</Eyebrow>
-          <button onClick={() => setIsMobileMenuOpen(false)} className="p-1 text-muted hover:text-ink"><X size={18} /></button>
+          <button onClick={() => setIsMobileMenuOpen(false)} className="flex h-10 w-10 items-center justify-center -mr-1.5 text-muted hover:text-ink active:text-ink"><X size={18} /></button>
         </div>
         <div className="px-3 pt-2 pb-3">
           <div className="flex items-center justify-between">
@@ -325,7 +728,14 @@ export function WorkspacePage() {
           </div>
         </div>
         <div className="flex-1 overflow-y-auto">
-          <Stepper rapport={rapport} currentId={step.id} onSelect={handleSelectStep} />
+          <Stepper 
+            rapport={rapport} 
+            steps={activeSteps} 
+            currentId={step.id} 
+            onSelect={handleSelectStep}
+            onAddStep={handleAddStep}
+            onDeleteStep={handleDeleteStep}
+          />
         </div>
       </aside>
 
@@ -335,13 +745,19 @@ export function WorkspacePage() {
           {/* Step nav bar */}
           <div className="flex items-center justify-between gap-2 border-b border-line bg-cream/85 px-4 md:px-6 py-3 backdrop-blur-sm">
             <div className="min-w-0 flex items-center gap-2">
-              <button className="md:hidden p-1 -ml-2 text-muted" onClick={() => setIsMobileMenuOpen(true)}>
+              <button className="flex h-10 w-10 shrink-0 items-center justify-center -ml-2 text-muted active:text-ink md:hidden" onClick={() => setIsMobileMenuOpen(true)}>
                 <Menu size={20} />
               </button>
               <div className="min-w-0 flex items-center gap-2">
                 <div>
-                  <span className="block font-mono text-[10px] tracking-widest text-faint">{step.numero} / {WIZARD_STEPS.length}</span>
-                  <h1 className="truncate text-[14px] sm:text-[15px] font-semibold text-ink">{step.titre}</h1>
+                  <span className="block font-mono text-[10px] tracking-widest text-faint">{step.numero} / {activeSteps.length}</span>
+                    <input
+                      type="text"
+                      value={step.titre}
+                      onChange={(e) => handleRenameStep(step.id, e.target.value)}
+                      placeholder="Titre de la section (optionnel)"
+                      className="truncate text-[14px] sm:text-[15px] font-semibold text-ink bg-transparent focus:outline-none focus:border-b focus:border-gold border-b border-transparent p-0 w-full placeholder:text-faint"
+                    />
                 </div>
                 <span className={cx('mt-3 hidden text-[10px] sm:inline', saveStatus === 'error' ? 'text-danger' : 'text-faint')}>
                   {saveStatus === 'saving' ? 'Enregistrement...' : saveStatus === 'error' ? "Erreur d'enregistrement" : 'Enregistré'}
@@ -361,7 +777,7 @@ export function WorkspacePage() {
                   <button
                     onClick={() => setShowSettings(v => !v)}
                     className={cx(
-                      'flex items-center gap-1.5 rounded-lg px-2 sm:px-3 py-1 sm:py-1.5 text-[12px] sm:text-[13px] transition-colors',
+                      'flex h-10 sm:h-auto items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1 sm:py-1.5 text-[12px] sm:text-[13px] transition-colors active:bg-gold-soft/60',
                       showSettings ? 'bg-gold-soft font-medium text-gold-deep' : 'text-muted hover:text-ink'
                     )}
                     title="Style"
@@ -369,7 +785,7 @@ export function WorkspacePage() {
                     <SlidersHorizontal size={15} />
                     <span className="hidden sm:inline">Style</span>
                   </button>
-                  <button onClick={() => void exportToPdf()} className="flex items-center gap-1.5 rounded-lg px-2 sm:px-3 py-1 sm:py-1.5 text-[12px] sm:text-[13px] text-muted hover:text-ink transition-colors" title="PDF">
+                  <button onClick={() => void exportToPdf()} className="flex h-10 sm:h-auto items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1 sm:py-1.5 text-[12px] sm:text-[13px] text-muted hover:text-ink active:text-ink active:bg-paper transition-colors" title="PDF">
                     <Download size={15} />
                     <span className="hidden sm:inline">PDF</span>
                   </button>
@@ -387,7 +803,7 @@ export function WorkspacePage() {
                     key={m}
                     onClick={() => setMode(m)}
                     className={cx(
-                      'flex items-center gap-1.5 rounded-md px-2 sm:px-3 py-1 sm:py-1.5 text-[12px] sm:text-[13px] transition-colors duration-150',
+                      'flex h-9 sm:h-auto items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1 sm:py-1.5 text-[12px] sm:text-[13px] transition-colors duration-150 active:bg-gold-soft/60',
                       mode === m ? 'bg-gold-soft font-medium text-gold-deep' : 'text-muted hover:text-ink',
                     )}
                   >
@@ -477,6 +893,33 @@ export function WorkspacePage() {
           <>
             <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 md:px-10 md:py-8">
               <p className="mb-7 text-sm leading-relaxed text-muted">{step.consigne}</p>
+              {rapport.customSteps && step.id.startsWith('custom-') && (
+                <div className="mb-6 flex items-center justify-between rounded-xl border border-line bg-paper px-4 py-2.5 shadow-xs">
+                  <span className="text-xs font-medium text-muted">Format de cette section :</span>
+                  <div className="flex gap-1 rounded-lg bg-cream p-1 border border-line/60">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleStepKind(step.id, 'notes')}
+                      className={cx(
+                        "px-3 py-1 text-xs font-medium rounded-md transition-all",
+                        step.kind === 'notes' ? "bg-paper text-ink shadow-xs" : "text-muted hover:text-ink"
+                      )}
+                    >
+                      📝 Texte rédigé
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleStepKind(step.id, 'organigramme')}
+                      className={cx(
+                        "px-3 py-1 text-xs font-medium rounded-md transition-all",
+                        step.kind === 'organigramme' ? "bg-paper text-gold-deep shadow-xs font-semibold" : "text-muted hover:text-ink"
+                      )}
+                    >
+                      🏢 Organigramme
+                    </button>
+                  </div>
+                </div>
+              )}
               {step.kind === 'couverture' && (
                 <CouvertureStep value={rapport.couverture} onChange={patchCouverture} />
               )}
@@ -490,6 +933,24 @@ export function WorkspacePage() {
                   onChange={patchEntreprise}
                   images={rapport.images?.[step.id] ?? []}
                   onImagesChange={(imgs) => setImages(step.id, imgs)}
+                />
+              )}
+              {step.kind === 'organigramme' && (
+                <OrganigrammeStep
+                  value={(rapport.organigrammes && rapport.organigrammes[step.id]) ?? rapport.organigramme ?? { nodes: [] }}
+                  onChange={(val) => patchOrganigramme(val, step.id)}
+                  entreprise={rapport.entreprise}
+                />
+              )}
+              {step.kind === 'fiche-technique' && (
+                <FicheTechniqueStep
+                  fiches={rapport.ficheTechniques ?? []}
+                  onChange={patchFicheTechniques}
+                  materiels={rapport.materiels ?? []}
+                  onMaterielsChange={patchMateriels}
+                  getImages={(ficheId) => rapport.images?.[`fiche-technique-${ficheId}`] ?? []}
+                  onImagesChange={setFicheImages}
+                  entreprise={rapport.entreprise}
                 />
               )}
               {step.kind === 'activites' && (
@@ -512,6 +973,17 @@ export function WorkspacePage() {
                   onGenerate={setGeneratedNote}
                   images={rapport.images?.[step.id] ?? []}
                   onImagesChange={(imgs) => setImages(step.id, imgs)}
+                  isCustom
+                  onAddSubSection={() => handleAddSubSection(step.id)}
+                  onDeleteSubSection={(fieldId) => handleDeleteSubSection(step.id, fieldId)}
+                  onRenameSubSection={(fieldId, newTitle) => handleRenameSubSection(step.id, fieldId, newTitle)}
+                  onAddLevel3Item={(parentFieldId) => handleAddLevel3Item(step.id, parentFieldId)}
+                  onDeleteLevel3Item={(fieldId) => handleDeleteLevel3Item(step.id, fieldId)}
+                  organigramme={rapport.organigramme}
+                  organigrammes={rapport.organigrammes}
+                  onOrganigrammeChange={handleFieldOrganigrammeChange}
+                  onToggleFieldMode={(fieldId, isOrg) => handleToggleFieldMode(step.id, fieldId, isOrg)}
+                  entreprise={rapport.entreprise}
                 />
               )}
               {step.kind !== 'couverture' && step.id !== 'remerciements' && step.id !== 'sommaire' && (
@@ -534,7 +1006,10 @@ export function WorkspacePage() {
                 </div>
               )}
             </div>
-            <div className="sticky bottom-0 flex items-center justify-between border-t border-line bg-cream/90 px-4 md:px-10 py-3 backdrop-blur-sm">
+            <div
+              className="sticky bottom-0 flex items-center justify-between border-t border-line bg-cream/90 px-4 md:px-10 pt-3 backdrop-blur-sm"
+              style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
+            >
               <Button size="sm" disabled={!prev} onClick={() => prev && setStepId(prev.id)}>
                 <ArrowLeft size={14} />
                 <span className="hidden sm:inline">{prev ? prev.titre : 'Début'}</span>
@@ -554,20 +1029,25 @@ export function WorkspacePage() {
 
 
             {/* ── Preview ─────────────────────────────────────────── */}
-            <div className="px-2 py-6 md:px-4 md:py-10 print:p-0">
-              {/* Mobile: CSS zoom scales the whole content including layout */}
+            <div className={cx('px-2 py-6 md:px-4 md:py-10 print:p-0', isMobile && 'overflow-x-auto')}>
               <div
-                className="md:hidden print:hidden"
-                style={{ zoom: Math.min(1, (window.innerWidth - 16) / 794) }}
+                style={
+                  isMobile
+                    ? { '--preview-zoom': Math.min(1, Math.max(0.55, (window.innerWidth - 16) / 794)) } as React.CSSProperties
+                    : { '--preview-scale': zoom / 100 } as React.CSSProperties
+                }
+                className={
+                  isMobile
+                    ? "print:!block print:![zoom:1] [zoom:var(--preview-zoom)]"
+                    : "print:!block print:!transform-none [transform:scale(var(--preview-scale))] origin-top"
+                }
               >
-                <PreviewA4 rapport={rapport} onEdit={handlePreviewEdit} onImagesChange={setImages} />
-              </div>
-              {/* Desktop / Print: transform scale with zoom slider */}
-              <div
-                className="hidden md:block print:!block print:!transform-none"
-                style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'top center' }}
-              >
-                <PreviewA4 rapport={rapport} onEdit={handlePreviewEdit} onImagesChange={setImages} />
+                <PreviewA4
+                  rapport={rapport}
+                  onEdit={handlePreviewEdit}
+                  onImagesChange={setImages}
+                  onFicheChange={patchFicheTechnique}
+                />
               </div>
             </div>
           </div>

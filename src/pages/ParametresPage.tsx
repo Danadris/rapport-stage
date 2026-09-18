@@ -1,13 +1,17 @@
 import { AlertCircle, CheckCircle2, Download, KeyRound, Monitor, Moon, Palette, Sun, Upload } from 'lucide-react'
+import { Capacitor } from '@capacitor/core'
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
+import { Share } from '@capacitor/share'
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { createBackup, importBackup, loadSettings, saveSettings } from '../lib/storage'
+import { createBackupV3, importBackupV3 } from '../lib/backupV3'
 import { applyTheme, loadTheme, saveTheme, THEME_PRESETS } from '../lib/themes'
 import { loadDarkPref, saveDarkPref, type DarkPref } from '../lib/darkMode'
-import { Badge, Button, ConsigneBox, Eyebrow, Field, Input } from '../components/ui'
+import { Badge, Button, Eyebrow, Field, Input } from '../components/ui'
 import type { Settings } from '../types'
 
 export function ParametresPage() {
-  const [settings, setSettings] = useState<Settings>({ geminiKey: '' })
+  const [settings, setSettings] = useState<Settings>({ geminiKey: '', geminiModel: '' })
   const [settingsLoading, setSettingsLoading] = useState(true)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [settingsError, setSettingsError] = useState<string | null>(null)
@@ -60,17 +64,43 @@ export function ParametresPage() {
     setExportingBackup(true)
     setBackupStatus(null)
     try {
-      const backup = await createBackup()
-      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `rapport-stage-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      URL.revokeObjectURL(url)
-      setBackupStatus({ tone: 'success', text: `${backup.rapports.length} rapport(s) exporté(s).` })
+      let backupPayload: any = await createBackupV3()
+      // If V3 has no reports yet, fall back to V1
+      if (backupPayload.reports.length === 0) {
+        backupPayload = await createBackup()
+      }
+
+      const json = JSON.stringify(backupPayload, null, 2)
+      const fileName = `rapport-stage-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`
+      const reportCount = backupPayload.reports?.length ?? backupPayload.rapports?.length ?? 0
+
+      if (Capacitor.isNativePlatform()) {
+        // On a phone the plain browser download doesn't exist, so write the
+        // backup to the app cache and open the native share sheet: the user
+        // picks "Save to Files" (or Drive, WhatsApp, …) to store it anywhere.
+        await Filesystem.writeFile({ path: fileName, data: json, directory: Directory.Cache, encoding: Encoding.UTF8 })
+        const { uri } = await Filesystem.getUri({ path: fileName, directory: Directory.Cache })
+        await Share.share({
+          title: 'Rapport de stage — sauvegarde',
+          files: [uri],
+          dialogTitle: `Exporter ${reportCount} rapport(s)`,
+        })
+        setBackupStatus({
+          tone: 'success',
+          text: `${reportCount} rapport(s) exporté(s). Dans le menu de partage, choisissez « Enregistrer dans Fichiers » pour sélectionner l'emplacement.`,
+        })
+      } else {
+        const blob = new Blob([json], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = fileName
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        URL.revokeObjectURL(url)
+        setBackupStatus({ tone: 'success', text: `${reportCount} rapport(s) exporté(s) avec succès.` })
+      }
     } catch {
       setBackupStatus({ tone: 'error', text: "L'export de la sauvegarde a échoué." })
     } finally {
@@ -86,7 +116,15 @@ export function ParametresPage() {
     setImportingBackup(true)
     setBackupStatus(null)
     try {
-      const result = await importBackup(await file.text())
+      const text = await file.text()
+      let result: { imported: number; total: number }
+      try {
+        result = await importBackupV3(text)
+      } catch {
+        // Fallback to legacy V1 import
+        result = await importBackup(text)
+      }
+
       setBackupStatus({
         tone: 'success',
         text: `${result.imported} rapport(s) importé(s). Total local : ${result.total}.`,
@@ -113,31 +151,51 @@ export function ParametresPage() {
           <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <KeyRound size={16} className="text-gold-deep" />
-              <h2 className="text-sm font-semibold text-ink">Clé API Google Gemini</h2>
+              <h2 className="text-sm font-semibold text-ink">Clé Gemini</h2>
             </div>
             {settings.geminiKey ? <Badge>Configurée</Badge> : <Badge tone="neutral">Non configurée</Badge>}
           </div>
-          <Field
-            label="Clé d'API"
-            hint="Stockée uniquement sur cet appareil"
-            htmlFor="gemini-key"
-          >
-            <Input
-              id="gemini-key"
-              type="password"
-              value={settings.geminiKey}
-              placeholder="AIza…"
-              disabled={settingsLoading || settingsSaving}
-              onChange={(e) => {
-                setSettings({ geminiKey: e.target.value })
-                setSaved(false)
-                setSettingsError(null)
-              }}
-            />
-          </Field>
+          <div className="space-y-4">
+            <Field
+              label="Clé d'API"
+              hint="Stockée uniquement sur cet appareil"
+              htmlFor="gemini-key"
+            >
+              <Input
+                id="gemini-key"
+                type="password"
+                value={settings.geminiKey}
+                placeholder="AIza…"
+                disabled={settingsLoading || settingsSaving}
+                onChange={(e) => {
+                  setSettings({ ...settings, geminiKey: e.target.value })
+                  setSaved(false)
+                  setSettingsError(null)
+                }}
+              />
+            </Field>
+            
+            <Field
+              label="Modèle d'IA"
+              hint="Laissez vide pour le modèle par défaut"
+              htmlFor="gemini-model"
+            >
+              <Input
+                id="gemini-model"
+                type="text"
+                value={settings.geminiModel || ''}
+                placeholder="ex: gemini-3.5-flash-lite"
+                disabled={settingsLoading || settingsSaving}
+                onChange={(e) => {
+                  setSettings({ ...settings, geminiModel: e.target.value })
+                  setSaved(false)
+                  setSettingsError(null)
+                }}
+              />
+            </Field>
+          </div>
           <p className="mt-2 text-xs leading-relaxed text-muted">
-            La clé sert à la recherche automatique des entreprises et à l'amélioration des paragraphes. Sans
-            clé, tout le reste de l'application fonctionne normalement.
+            La clé est optionnelle. Sans clé, l'app utilise le mode local.
           </p>
           <div className="mt-4 flex items-center gap-3">
             <Button variant="primary" size="sm" onClick={enregistrer} loading={settingsSaving} disabled={settingsLoading}>
@@ -149,7 +207,7 @@ export function ParametresPage() {
                 variant="ghost"
                 disabled={settingsLoading || settingsSaving}
                 onClick={() => {
-                  const cleared = { geminiKey: '' }
+                  const cleared = { ...settings, geminiKey: '' }
                   setSettings(cleared)
                   void persistSettings(cleared)
                 }}
@@ -172,12 +230,6 @@ export function ParametresPage() {
           </div>
         </div>
 
-        <ConsigneBox>
-          Cette application fonctionne sans compte : vos rapports sont enregistrés dans le stockage local du
-          navigateur, sur cet appareil uniquement. Pensez à exporter votre document avant de changer
-          d'ordinateur.
-        </ConsigneBox>
-
         <div className="rounded-xl border border-line bg-paper p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -187,8 +239,8 @@ export function ParametresPage() {
             <Badge tone="neutral">JSON</Badge>
           </div>
           <p className="mb-4 text-xs leading-relaxed text-muted">
-            Exportez vos rapports pour les garder hors de l'application ou les importer sur un autre appareil.
-            La clé API n'est pas incluse dans la sauvegarde.
+            Rapports stockés sur cet appareil. Exportez-les avant de changer d'appareil. Sur mobile, le menu de
+            partage s'ouvre : choisissez « Enregistrer dans Fichiers » pour choisir l'emplacement.
           </p>
           <input
             ref={backupInputRef}
@@ -222,11 +274,8 @@ export function ParametresPage() {
         <div className="rounded-xl border border-line bg-paper p-5">
           <div className="mb-4 flex items-center gap-2.5">
             <Palette size={16} className="text-gold-deep" />
-            <h2 className="text-sm font-semibold text-ink">Thème de couleur</h2>
+            <h2 className="text-sm font-semibold text-ink">Couleur</h2>
           </div>
-          <p className="mb-4 text-xs leading-relaxed text-muted">
-            Choisissez l'accent de couleur de l'interface. Cela change les badges, sélections et accents dans toute l'application.
-          </p>
           <div className="flex flex-wrap gap-3">
             {THEME_PRESETS.map((preset) => (
               <button
@@ -257,11 +306,8 @@ export function ParametresPage() {
         <div className="rounded-xl border border-line bg-paper p-5">
           <div className="mb-4 flex items-center gap-2.5">
             <Palette size={16} className="text-gold-deep" />
-            <h2 className="text-sm font-semibold text-ink">Mode d'affichage</h2>
+            <h2 className="text-sm font-semibold text-ink">Apparence</h2>
           </div>
-          <p className="mb-4 text-xs leading-relaxed text-muted">
-            Choisissez l'apparence de l'interface.
-          </p>
           <div className="flex flex-wrap gap-3">
             {[
               { id: 'light', label: 'Clair', Icon: Sun },

@@ -1,17 +1,23 @@
-import { Check } from 'lucide-react'
-import { WIZARD_STEPS } from '../data/sections'
-import type { Rapport } from '../types'
+import { Check, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import type { Rapport, WizardStep } from '../types'
 import { cx } from '../lib/cx'
+
+/** Steps that are always fixed and cannot be deleted */
+const FIXED_STEP_KINDS = new Set(['couverture', 'entreprise'])
 
 interface StepperProps {
   rapport: Rapport
+  steps: WizardStep[]
   currentId: string
   onSelect: (id: string) => void
+  /** If provided, shows a delete button on each deletable custom step */
+  onDeleteStep?: (stepId: string) => void
+  /** If provided, shows an "Add section" button at the bottom */
+  onAddStep?: () => void
 }
 
-function stepComplete(rapport: Rapport, stepId: string): boolean {
-  const step = WIZARD_STEPS.find((s) => s.id === stepId)
-  if (!step) return false
+function stepComplete(rapport: Rapport, step: WizardStep): boolean {
   if (step.kind === 'couverture') {
     const c = rapport.couverture
     return [c.nomStagiaire, c.periodeNumero, c.periodeDebut, c.periodeFin, c.objectifStage].every(
@@ -19,29 +25,31 @@ function stepComplete(rapport: Rapport, stepId: string): boolean {
     )
   }
   if (step.kind === 'entreprise') return rapport.entreprise.nom.trim() !== ''
+  if (step.kind === 'organigramme') return (rapport.organigramme?.nodes?.length ?? 0) > 0
+  if (step.kind === 'fiche-technique') return (rapport.ficheTechniques?.filter((f) => f.nom.trim() !== '').length ?? 0) > 0
   if (step.kind === 'presentation' || step.kind === 'activites') {
     const e = rapport.entreprise
     return step.kind === 'presentation'
       ? e.historique.trim() !== '' && e.secteurActivite.trim() !== ''
       : e.activitesPrincipales.trim() !== ''
   }
-  const notes = rapport.sections[stepId]
+  const notes = rapport.sections[step.id]
   if (!notes) return false
   return step.fields
     .filter((f) => f.hint !== 'Optionnel')
     .every((f) => (notes[f.id] ?? '').trim() !== '')
 }
 
-function stepProgress(rapport: Rapport, stepId: string): number {
-  const step = WIZARD_STEPS.find((s) => s.id === stepId)
-  if (!step) return 0
-  if (stepComplete(rapport, stepId)) return 100
+function stepProgress(rapport: Rapport, step: WizardStep): number {
+  if (stepComplete(rapport, step)) return 100
   if (step.kind === 'couverture') {
     const c = rapport.couverture
     const filled = [c.nomStagiaire, c.periodeNumero, c.periodeDebut, c.periodeFin, c.objectifStage].filter(v => v.trim() !== '').length
     return Math.round((filled / 5) * 100)
   }
   if (step.kind === 'entreprise') return rapport.entreprise.nom.trim() !== '' ? 100 : 0
+  if (step.kind === 'organigramme') return (rapport.organigramme?.nodes?.length ?? 0) > 0 ? 100 : 0
+  if (step.kind === 'fiche-technique') return (rapport.ficheTechniques?.filter((f) => f.nom.trim() !== '').length ?? 0) > 0 ? 100 : 0
   if (step.kind === 'presentation') {
     const e = rapport.entreprise
     const filled = [e.organismeAccueil, e.historique, e.secteurActivite, e.missionsValeurs].filter(v => v.trim() !== '').length
@@ -52,7 +60,7 @@ function stepProgress(rapport: Rapport, stepId: string): number {
     const filled = [e.activitesPrincipales, e.equipements, e.technologies].filter(v => v.trim() !== '').length
     return Math.round((filled / 3) * 100)
   }
-  const notes = rapport.sections[stepId]
+  const notes = rapport.sections[step.id]
   if (!notes) return 0
   const required = step.fields.filter(f => f.hint !== 'Optionnel')
   if (required.length === 0) return 0
@@ -60,23 +68,29 @@ function stepProgress(rapport: Rapport, stepId: string): number {
   return Math.round((filled / required.length) * 100)
 }
 
-export function Stepper({ rapport, currentId, onSelect }: StepperProps) {
-  const currentIndex = WIZARD_STEPS.findIndex((s) => s.id === currentId)
+export function Stepper({ rapport, steps, currentId, onSelect, onDeleteStep, onAddStep }: StepperProps) {
+  const currentIndex = steps.findIndex((s) => s.id === currentId)
+  const [confirmingId, setConfirmingId] = useState<string | null>(null)
+
   return (
     <nav aria-label="Sections du rapport" className="py-4">
       <ol className="space-y-0.5">
-        {WIZARD_STEPS.map((step, i) => {
-          const done = stepComplete(rapport, step.id)
+        {steps.map((step, i) => {
+          const done = stepComplete(rapport, step)
           const current = step.id === currentId
-          const reachable = i <= currentIndex || stepComplete(rapport, WIZARD_STEPS[i - 1]?.id ?? '')
+          const reachable = i <= currentIndex || stepComplete(rapport, steps[i - 1] ?? step)
+          const canDelete = onDeleteStep && !FIXED_STEP_KINDS.has(step.kind)
+          const confirming = confirmingId === step.id
+
           return (
-            <li key={step.id}>
+            <li key={step.id} className="group relative">
               <button
-                onClick={() => onSelect(step.id)}
+                onClick={() => { setConfirmingId(null); onSelect(step.id) }}
                 disabled={!reachable}
                 className={cx(
                   'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors duration-150',
                   current ? 'bg-gold-soft' : reachable ? 'hover:bg-paper' : 'cursor-not-allowed opacity-40',
+                  canDelete ? 'pr-9' : '',
                 )}
               >
                 <span
@@ -91,18 +105,18 @@ export function Stepper({ rapport, currentId, onSelect }: StepperProps) {
                 >
                   {done ? <Check size={11} strokeWidth={3} /> : step.numero}
                 </span>
-                <span className="min-w-0">
+                <span className="min-w-0 flex-1">
                   <span
                     className={cx(
                       'block truncate text-[13px]',
                       current ? 'font-semibold text-ink' : done ? 'text-ink' : 'text-muted',
                     )}
                   >
-                    {step.titre}
+                    {step.titre || <span className="italic text-faint">Sans titre</span>}
                   </span>
                   <span className="block truncate text-[11px] text-faint">{step.sousTitre}</span>
                   {(() => {
-                    const pct = stepProgress(rapport, step.id)
+                    const pct = stepProgress(rapport, step)
                     return pct > 0 && pct < 100 ? (
                       <span className="mt-1 block h-0.5 w-full overflow-hidden rounded-full bg-line">
                         <span className="block h-full rounded-full bg-gold transition-all" style={{ width: `${pct}%` }} />
@@ -111,10 +125,53 @@ export function Stepper({ rapport, currentId, onSelect }: StepperProps) {
                   })()}
                 </span>
               </button>
+
+              {/* Delete control — only for deletable custom steps */}
+              {canDelete && (
+                <div className="absolute right-1 top-1/2 -translate-y-1/2">
+                  {confirming ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={(e) => { e.stopPropagation(); onDeleteStep(step.id); setConfirmingId(null) }}
+                        className="flex h-8 items-center rounded px-2.5 text-[12px] font-medium text-danger hover:bg-danger/10 active:bg-danger/10 transition-colors"
+                      >
+                        Oui
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setConfirmingId(null) }}
+                        className="flex h-8 items-center rounded px-2.5 text-[12px] text-faint hover:text-ink active:text-ink transition-colors"
+                      >
+                        Non
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setConfirmingId(step.id) }}
+                      aria-label={`Supprimer ${step.titre || 'cette section'}`}
+                      className="flex h-9 w-9 items-center justify-center rounded text-faint opacity-60 hover:opacity-100 hover:bg-danger/10 hover:text-danger active:bg-danger/10 active:text-danger transition-colors"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              )}
             </li>
           )
         })}
       </ol>
+
+      {/* Add section button — only for custom plans */}
+      {onAddStep && (
+        <div className="mt-2 px-2">
+          <button
+            onClick={onAddStep}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[12px] text-faint transition-colors hover:bg-paper hover:text-ink"
+          >
+            <Plus size={13} />
+            Ajouter une section
+          </button>
+        </div>
+      )}
     </nav>
   )
 }

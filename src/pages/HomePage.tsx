@@ -1,18 +1,26 @@
 import { ArrowRight, FileText, Plus, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
-import { progressOf } from '../data/sections'
 import { createRapport } from '../lib/demo'
-import { loadRapports, persistRapport, removeRapport } from '../lib/storage'
-import type { Rapport } from '../types'
+import { persistRapport, removeRapport, loadRapports } from '../lib/storage'
+import {
+  loadAllMeta,
+  deleteMeta,
+  deleteReportData,
+  deleteImagesByReportId,
+  persistReport as persistReportV3,
+  buildReportMeta,
+  buildReportData,
+} from '../lib/storageV3'
+import type { ReportMeta, WizardStep } from '../types'
 import { useEffect, useState } from 'react'
 import { Badge, Button, Eyebrow, SkeletonRow } from '../components/ui'
+import { PlanPickerModal } from '../components/PlanPickerModal'
 
-function DraftRow({ rapport, onOpen, onDelete }: { rapport: Rapport; onOpen: () => void; onDelete: () => void }) {
+function DraftRow({ meta, onOpen, onDelete }: { meta: ReportMeta; onOpen: () => void; onDelete: () => void }) {
   const [confirming, setConfirming] = useState(false)
-  const { ratio } = progressOf(rapport)
-  const pct = Math.round(ratio * 100)
-  const titre = rapport.entreprise.nom || 'Rapport sans titre'
-  const date = new Date(rapport.updatedAt).toLocaleDateString('fr-FR', {
+  const pct = meta.progressTotal > 0 ? Math.round((meta.progressDone / meta.progressTotal) * 100) : 0
+  const titre = meta.companyName || 'Rapport sans titre'
+  const date = new Date(meta.updatedAt).toLocaleDateString('fr-FR', {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -28,10 +36,10 @@ function DraftRow({ rapport, onOpen, onDelete }: { rapport: Rapport; onOpen: () 
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <span className="truncate text-sm font-medium text-ink">{titre}</span>
-            {rapport.entreprise.sourceRecherche === 'ia' && <Badge>Recherché</Badge>}
+            {meta.sourceRecherche === 'ia' && <Badge>Recherché</Badge>}
           </span>
           <span className="mt-0.5 block truncate text-xs text-faint">
-            {[rapport.couverture.nomStagiaire || 'Stagiaire', `Période ${rapport.couverture.periodeNumero || '?'}`, date].join(' · ')}
+            {[meta.studentName || 'Stagiaire', `Période ${meta.periodeNumero || '?'}`, date].join(' · ')}
           </span>
         </span>
         <span className="hidden items-center gap-2 sm:flex">
@@ -42,7 +50,7 @@ function DraftRow({ rapport, onOpen, onDelete }: { rapport: Rapport; onOpen: () 
         </span>
       </button>
       {confirming ? (
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <Button size="sm" variant="danger" onClick={onDelete}>
             Supprimer
           </Button>
@@ -54,7 +62,7 @@ function DraftRow({ rapport, onOpen, onDelete }: { rapport: Rapport; onOpen: () 
         <button
           aria-label={`Supprimer ${titre}`}
           onClick={() => setConfirming(true)}
-          className="rounded-lg p-2 text-faint opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-danger/10 hover:text-danger"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-faint opacity-60 transition-all duration-150 hover:bg-danger/10 hover:text-danger hover:opacity-100 active:bg-danger/10 active:text-danger"
         >
           <Trash2 size={15} />
         </button>
@@ -65,52 +73,97 @@ function DraftRow({ rapport, onOpen, onDelete }: { rapport: Rapport; onOpen: () 
 
 export function HomePage() {
   const navigate = useNavigate()
-  const [rapports, setRapports] = useState<Rapport[] | null>(null)
+  const [metas, setMetas] = useState<ReportMeta[] | null>(null)
   const [loading, setLoading] = useState(true)
+  const [showPlanPicker, setShowPlanPicker] = useState(false)
+
+  const fetchMetas = async (): Promise<ReportMeta[]> => {
+    // Try V3 first. If empty, fall back to V1 and build meta on the fly.
+    let list = await loadAllMeta()
+    if (list.length === 0) {
+      // V3 not populated yet (migration may still be running).
+      // Fall back to V1 so the user always sees their data.
+      const v1 = await loadRapports()
+      list = v1.map(buildReportMeta)
+    }
+    return list
+  }
+
+  const refresh = async () => {
+    const list = await fetchMetas()
+    setMetas(list)
+  }
 
   useEffect(() => {
     let alive = true
-    loadRapports()
-      .then((list) => {
-        if (alive) setRapports(list)
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
+    void fetchMetas().then((list) => {
+      if (alive) {
+        setMetas(list)
+        setLoading(false)
+      }
+    })
     return () => {
       alive = false
     }
   }, [])
 
-  const handleNew = async () => {
-    const rapport = createRapport()
+  const handleNew = async (customSteps?: WizardStep[]) => {
+    setShowPlanPicker(false)
+    const rapport = createRapport({ customSteps })
+    // V1 save (primary)
     await persistRapport(rapport)
+    // V3 dual-write
+    try {
+      await persistReportV3(buildReportData(rapport), buildReportMeta(rapport))
+    } catch {
+      // V3 failure is non-critical during dual-write phase
+    }
     navigate(`/rapport/${rapport.id}`)
   }
 
-  const drafts = rapports ?? []
+  const handleDelete = async (id: string) => {
+    // Delete from V1
+    await removeRapport(id)
+    // Delete from V3 (if migrated)
+    try {
+      await deleteImagesByReportId(id)
+      await deleteReportData(id)
+      await deleteMeta(id)
+    } catch {
+      // V3 may not have this report yet, that's fine
+    }
+    await refresh()
+  }
+
+  const drafts = metas ?? []
 
   return (
     <div className="mx-auto max-w-3xl px-5 pb-20">
+      {showPlanPicker && (
+        <PlanPickerModal
+          onConfirm={handleNew}
+          onClose={() => setShowPlanPicker(false)}
+        />
+      )}
+
       <section className="pt-14 pb-12">
-        <Eyebrow>Institut de formation aux métiers de la boulangerie et de la pâtisserie · Casablanca</Eyebrow>
+        <Eyebrow>IFMBP Casablanca</Eyebrow>
         <h1 className="mt-4 font-serif text-[30px] leading-tight text-ink">
-          Votre rapport de stage,
+          Rapport de stage,
           <br />
           sans page blanche.
         </h1>
         <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-muted">
-          Répondez aux questions, laissez l'application rechercher les informations de votre entreprise
-          d'accueil, puis exportez un document conforme au canevas officiel de l'institut.
+          Complétez les étapes, vérifiez l'aperçu A4, exportez en PDF.
         </p>
         <div className="mt-6 flex items-center gap-3">
-          <Button variant="primary" onClick={handleNew}>
+          <Button variant="primary" onClick={() => setShowPlanPicker(true)}>
             <Plus size={15} />
-            Nouveau rapport
+            Nouveau
           </Button>
           {drafts.length > 0 && (
             <Button variant="ghost" onClick={() => navigate(`/rapport/${drafts[0].id}`)}>
-              Reprendre le dernier
+              Reprendre
               <ArrowRight size={15} />
             </Button>
           )}
@@ -119,8 +172,8 @@ export function HomePage() {
 
       <section>
         <div className="mb-2 flex items-baseline justify-between px-2">
-          <h2 className="text-[13px] font-medium tracking-wide text-ink uppercase">Mes brouillons</h2>
-          <span className="font-mono text-[11px] text-faint">{drafts.length} enregistré(s) sur cet appareil</span>
+          <h2 className="text-[13px] font-medium tracking-wide text-ink uppercase">Brouillons</h2>
+          <span className="font-mono text-[11px] text-faint">{drafts.length} local</span>
         </div>
         {loading ? (
           <div className="rounded-xl border border-line bg-paper/60 p-4">
@@ -135,27 +188,23 @@ export function HomePage() {
         ) : drafts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line-strong px-6 py-12 text-center">
             <FileText size={22} className="mx-auto text-faint" />
-            <p className="mt-3 text-sm font-medium text-ink">Aucun brouillon pour l'instant</p>
+            <p className="mt-3 text-sm font-medium text-ink">Aucun brouillon</p>
             <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-muted">
-              Créez votre premier rapport : le questionnaire vous guide section par section, dans l'ordre du
-              canevas officiel.
+              Le questionnaire suit le canevas officiel.
             </p>
-            <Button variant="primary" size="sm" className="mt-5" onClick={handleNew}>
+            <Button variant="primary" size="sm" className="mt-5" onClick={() => setShowPlanPicker(true)}>
               <Plus size={14} />
-              Créer mon rapport
+              Créer
             </Button>
           </div>
         ) : (
           <div className="rounded-xl border border-line bg-paper/60">
-            {drafts.map((r) => (
+            {drafts.map((m) => (
               <DraftRow
-                key={r.id}
-                rapport={r}
-                onOpen={() => navigate(`/rapport/${r.id}`)}
-                onDelete={async () => {
-                  await removeRapport(r.id)
-                  setRapports(await loadRapports())
-                }}
+                key={m.id}
+                meta={m}
+                onOpen={() => navigate(`/rapport/${m.id}`)}
+                onDelete={() => handleDelete(m.id)}
               />
             ))}
           </div>

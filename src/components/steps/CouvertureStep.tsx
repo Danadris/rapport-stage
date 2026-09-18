@@ -29,7 +29,7 @@ export function CouvertureStep({ value, onChange }: Props) {
             className="w-36 rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink transition-colors hover:border-line-strong focus:border-gold focus:outline-none"
           >
             <option value="">Choisir</option>
-            {[1, 2, 3, 4].map((n) => (
+            {[1, 2, 3, 4, 5, 6].map((n) => (
               <option key={n} value={n}>
                 {n}
                 {n === 1 ? 're' : 'e'} période
@@ -59,6 +59,7 @@ export function CouvertureStep({ value, onChange }: Props) {
 
       <Field label="Objectif de stage" hint="Selon l'objectif officiel de la période">
         <Textarea
+          label="Objectif de stage"
           value={value.objectifStage}
           rows={3}
           counter
@@ -100,6 +101,32 @@ export function CouvertureStep({ value, onChange }: Props) {
         value={value.photoActivite}
         onChange={(photoActivite) => onChange({ photoActivite })}
       />
+      {value.photoActivite && (
+        <div className="rounded-lg border border-line bg-paper p-1">
+          <div className="grid grid-cols-2 gap-1">
+            {[
+              { value: 'contain', label: 'Voir toute la photo' },
+              { value: 'cover', label: 'Remplir le cadre' },
+            ].map((option) => {
+              const active = (value.photoActiviteFit ?? 'contain') === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => onChange({ photoActiviteFit: option.value as 'contain' | 'cover' })}
+                  className={`rounded-md px-3 py-2 text-[12px] font-medium transition-colors ${
+                    active
+                      ? 'bg-gold-soft text-gold-deep'
+                      : 'text-muted hover:bg-cream hover:text-ink'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
