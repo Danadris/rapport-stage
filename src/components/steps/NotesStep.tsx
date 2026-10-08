@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { NoteField, Organigramme, Entreprise, SectionImage } from '../../types'
 import { Field, Textarea, Button } from '../ui'
 import { ImageManager } from '../ImageManager'
-import { genererParagraphe } from '../../lib/ai'
+import { genererParagraphe, type LongueurAI } from '../../lib/ai'
 import { OrganigrammeStep } from './OrganigrammeStep'
 
 interface Props {
@@ -97,15 +97,18 @@ function FieldBox({
 }: FieldBoxProps) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [longueur, setLongueur] = useState<LongueurAI>('moyen')
 
-  const isOrg = f.isOrganigramme ?? (f.label.toLowerCase().includes('organigramme') || false)
+  // An organigramme must only live in the section (or subtitle) titled
+  // "organigramme" — never auto-detected from random labels.
+  const isOrg = f.isOrganigramme ?? false
 
   const handleGenerate = async () => {
     if (!current.trim()) return
     setLoading(true)
     setError(null)
     try {
-      const res = await genererParagraphe(stepTitle, f.label, current)
+      const res = await genererParagraphe(stepTitle, f.label, current, longueur)
       onGenerate(f.id, res)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de génération')
@@ -127,7 +130,7 @@ function FieldBox({
                 placeholder="Sous-titre (optionnel)"
                 className="flex-1 bg-transparent text-[13px] font-medium text-ink focus:outline-none focus:border-b focus:border-gold border-b border-transparent p-0"
               />
-              {onToggleMode && (
+              {onToggleMode && (isOrg || f.label.toLowerCase().includes('organigramme')) && (
                 <button
                   type="button"
                   onClick={() => onToggleMode(!isOrg)}
@@ -204,18 +207,31 @@ function FieldBox({
       </div>
 
       {!isOrg && (
-        <div className="rounded-lg border border-line bg-cream p-4">
+        <div className="field-card">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-semibold text-ink">Texte final A4</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={handleGenerate}
-              disabled={loading || !current.trim()}
-            >
-              {loading && <Loader2 size={14} className="animate-spin" />}
-              {loading ? 'Rédaction...' : 'Rédiger'}
-            </Button>
+            <span className="text-xs font-semibold text-ink">Texte final du rapport <span className="font-normal text-faint">— rédigé à partir de vos notes</span></span>
+            <div className="flex items-center gap-2">
+              <select
+                value={longueur}
+                onChange={(e) => setLongueur(e.target.value as LongueurAI)}
+                aria-label="Longueur du texte généré"
+                title="Longueur du texte généré"
+                className="h-8 rounded border border-line bg-paper px-1.5 text-[11px] text-ink"
+              >
+                <option value="court">Court</option>
+                <option value="moyen">Moyen</option>
+                <option value="long">Long</option>
+              </select>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={handleGenerate}
+                disabled={loading || !current.trim()}
+              >
+                {loading && <Loader2 size={14} className="animate-spin" />}
+                {loading ? 'Rédaction...' : 'Rédiger (IA)'}
+              </Button>
+            </div>
           </div>
 
           {error && (
@@ -225,11 +241,11 @@ function FieldBox({
           )}
 
           <Textarea
-            label="Texte final A4"
+            label="Texte final du rapport"
             rows={generated ? 4 : 2}
             value={generated}
             onChange={(e) => onGenerate(f.id, e.target.value)}
-            placeholder="Texte final..."
+            placeholder="Optionnel — vos notes sont déjà utilisées. Utilisez « Rédiger (IA) » pour générer un texte depuis elles."
             className="bg-paper"
           />
         </div>
@@ -269,15 +285,18 @@ function Level3Box({
 }: Level3BoxProps) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [longueur, setLongueur] = useState<LongueurAI>('moyen')
 
-  const isOrg = f.isOrganigramme ?? (f.label.toLowerCase().includes('organigramme') || false)
+  // An organigramme must only live in the section (or subtitle) titled
+  // "organigramme" — never auto-detected from random labels.
+  const isOrg = f.isOrganigramme ?? false
 
   const handleGenerate = async () => {
     if (!current.trim()) return
     setLoading(true)
     setError(null)
     try {
-      const res = await genererParagraphe(stepTitle, f.prefix ? `${f.prefix} ${f.label}` : f.label, current)
+      const res = await genererParagraphe(stepTitle, f.prefix ? `${f.prefix} ${f.label}` : f.label, current, longueur)
       onGenerate(f.id, res)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de génération')
@@ -298,7 +317,7 @@ function Level3Box({
           placeholder="Point (optionnel)"
           className="flex-1 bg-transparent text-[13px] font-medium text-ink focus:outline-none focus:border-b focus:border-gold border-b border-transparent p-0"
         />
-        {onToggleMode && (
+        {onToggleMode && (isOrg || f.label.toLowerCase().includes('organigramme')) && (
           <button
             type="button"
             onClick={() => onToggleMode(!isOrg)}
@@ -354,13 +373,26 @@ function Level3Box({
           />
 
           {/* AI drafting */}
-          <div className="rounded-lg border border-line bg-cream p-3">
+          <div className="field-card-sm">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-ink">Texte final A4</span>
-              <Button size="sm" variant="secondary" onClick={handleGenerate} disabled={loading || !current.trim()}>
-                {loading && <Loader2 size={13} className="animate-spin" />}
-                {loading ? 'Rédaction...' : 'Rédiger'}
-              </Button>
+              <span className="text-xs font-semibold text-ink">Texte final du rapport <span className="font-normal text-faint">— rédigé à partir de vos notes</span></span>
+              <div className="flex items-center gap-2">
+                <select
+                  value={longueur}
+                  onChange={(e) => setLongueur(e.target.value as LongueurAI)}
+                  aria-label="Longueur du texte généré"
+                  title="Longueur du texte généré"
+                  className="h-8 rounded border border-line bg-paper px-1.5 text-[11px] text-ink"
+                >
+                  <option value="court">Court</option>
+                  <option value="moyen">Moyen</option>
+                  <option value="long">Long</option>
+                </select>
+                <Button size="sm" variant="secondary" onClick={handleGenerate} disabled={loading || !current.trim()}>
+                  {loading && <Loader2 size={13} className="animate-spin" />}
+                  {loading ? 'Rédaction...' : 'Rédiger (IA)'}
+                </Button>
+              </div>
             </div>
             {error && (
               <div className="mb-2 flex items-center gap-1.5 text-xs text-danger">
@@ -368,11 +400,11 @@ function Level3Box({
               </div>
             )}
             <Textarea
-              label="Texte final A4"
+              label="Texte final du rapport"
               rows={generated ? 3 : 2}
               value={generated}
               onChange={(e) => onGenerate(f.id, e.target.value)}
-              placeholder="Texte final..."
+              placeholder="Optionnel — vos notes sont déjà utilisées. Utilisez « Rédiger (IA) » pour générer un texte depuis elles."
               className="bg-paper"
             />
           </div>

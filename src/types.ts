@@ -31,6 +31,12 @@ export interface SectionImage {
   side: 'left' | 'right' | 'center'
   size: 'S' | 'M' | 'L'
   caption?: string
+  /** Exact width in px; overrides the S/M/L preset when set */
+  width?: number
+  /** Clockwise rotation in degrees (0/90/180/270) */
+  rotate?: number
+  /** Mirror the image horizontally */
+  flip?: boolean
   /** 'flow' = inline float (default), 'free' = absolute positioning like Word floating image */
   positioning?: 'flow' | 'free'
   /** Pixel offset from left of page content area (only used when positioning === 'free') */
@@ -132,11 +138,14 @@ export interface Rapport {
   pageBreaks?: Record<string, boolean>
   /** Custom plan defined by the user. undefined = use official WIZARD_STEPS */
   customSteps?: WizardStep[]
+  /** Titles of fixed sections (presentation, activités, annexes…) renamed/removed from the aperçu */
+  titleOverrides?: Record<string, string>
   organigramme?: Organigramme
   organigrammes?: Record<string, Organigramme>
   ficheTechniques?: FicheTechnique[]
   materiels?: MaterielItem[]
 }
+
 
 // --- V3.1 Architecture Types ---
 

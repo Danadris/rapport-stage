@@ -1,9 +1,10 @@
-import { useRef, useState, useLayoutEffect, Fragment } from 'react'
+import { useLayoutEffect, useRef, useState, Fragment } from 'react'
 import type { FicheTechnique, MaterielItem, Rapport, SectionImage } from '../types'
 import { usePageNumbers } from '../hooks/usePageNumbers'
 import { useBackgroundRemoval } from '../hooks/useBackgroundRemoval'
-import { EditableText } from './preview/EditableText'
+import { EditableText, EditableTitle } from './preview/EditableText'
 import { Figure } from './preview/Figure'
+import { MeasuredPages } from './preview/MeasuredPages'
 import {
   buildReportParts,
   buildSommaireEntries,
@@ -78,57 +79,39 @@ interface PageProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 function Page({ children, className, style, startPageNum, headerLogo, ...rest }: PageProps) {
-  const [pages, setPages] = useState(1)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useLayoutEffect(() => {
-    if (!ref.current) return
-    const ro = new ResizeObserver(() => {
-      if (ref.current) {
-        setPages(Math.max(1, Math.ceil((ref.current.offsetHeight || 1123) / 1123)))
-      }
-    })
-    ro.observe(ref.current)
-    return () => ro.disconnect()
-  }, [])
-
   return (
-    <div
-      ref={ref}
-      {...rest}
-      style={{ ...style, fontFamily: 'var(--doc-body-font)', paddingLeft: 'var(--doc-margins)', paddingRight: 'var(--doc-margins)' }}
-      className={`a4-page relative mx-auto flex min-h-[1123px] w-[794px] flex-col bg-white py-[80px] text-[#1f1d1a] shadow-[0_2px_16px_rgba(61,56,50,0.14)] print:shadow-none [&_h1,&_h2,&_h3]:!font-[family-name:var(--doc-title-font)] ${className ?? ''}`}
-    >
-      <div className="my-auto w-full">
-        {children}
-      </div>
-      {startPageNum !== undefined &&
-        Array.from({ length: pages }).map((_, i) => (
-          <Fragment key={i}>
-            <div
-              className="absolute left-0 right-0 flex items-center justify-between"
-              style={{ top: `${i * 1123 + 40}px`, paddingLeft: 'var(--doc-margins)', paddingRight: 'var(--doc-margins)' }}
-            >
-              <img src={logo} alt="IFMBP" className="h-12 max-w-[150px] object-contain opacity-80" />
-              {headerLogo ? (
-                <img src={headerLogo} alt="Entreprise" className="h-12 max-w-[150px] object-contain opacity-80" />
-              ) : <div />}
-            </div>
-            <div
-              className="absolute left-0 right-0 text-center text-[12px] text-neutral-500"
-              style={{ top: `${(i + 1) * 1123 - 40}px` }}
-            >
-              - {startPageNum + i} -
-            </div>
-          </Fragment>
-        ))}
-    </div>
+    <MeasuredPages className={className} style={style} startPageNum={startPageNum} headerLogo={headerLogo} {...rest}>
+      {children}
+    </MeasuredPages>
   )
 }
 
 function CoverPage({ rapport, periodeLabel }: { rapport: Rapport; periodeLabel: string }) {
   const c = rapport.couverture
   const e = rapport.entreprise
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState(1)
+
+  // Scale-to-fit guarantee: screen clips overflow (looks fine) while print
+  // fragments it onto page 2 (the orange strip bug) — same DOM, different
+  // result. Measuring the real content height and zooming the content column
+  // to fit makes screen and print identical for ANY data, fonts or version.
+  useLayoutEffect(() => {
+    const el = contentRef.current
+    if (!el) return
+    const measure = () => {
+      setFit((prev) => {
+        const trueH = el.scrollHeight / (prev || 1)
+        const next = trueH > 1123 ? Math.max(0.5, Math.floor((1123 / trueH) * 1000) / 1000) : 1
+        return Math.abs(prev - next) > 0.001 ? next : prev
+      })
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   return (
     <div data-part="couverture" className="a4-page mx-auto flex h-[1123px] w-[794px] overflow-hidden bg-white text-[#1f1d1a] shadow-[0_2px_16px_rgba(61,56,50,0.14)] print:h-[297mm] print:w-[210mm] print:shadow-none [&_span]:!font-[family-name:var(--doc-title-font)] [&_p.text-\[16px\]]:!font-[family-name:var(--doc-title-font)]" style={{ fontFamily: 'var(--doc-body-font)' }}>
       <div className="flex w-[104px] shrink-0 items-center justify-center bg-[#4472c4]">
@@ -137,7 +120,11 @@ function CoverPage({ rapport, periodeLabel }: { rapport: Rapport; periodeLabel: 
         </span>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col px-10 pt-9">
+      <div
+        ref={contentRef}
+        className="flex min-w-0 flex-1 flex-col px-10 pt-4 [zoom:var(--cover-fit,1)]"
+        style={{ '--cover-fit': fit } as React.CSSProperties}
+      >
         <div className="flex items-start justify-between gap-6">
           <img src={logo} alt="IFMBP" className="h-20 w-auto object-contain" />
           <div className={`flex h-[88px] w-[128px] shrink-0 items-center justify-center bg-white ${e.logoDataUrl ? '' : 'border-[3px] border-[#4472c4] p-1.5'}`}>
@@ -176,7 +163,7 @@ function CoverPage({ rapport, periodeLabel }: { rapport: Rapport; periodeLabel: 
           </div>
         </div>
 
-        <div className={`mt-auto mb-6 flex h-[270px] shrink-0 items-center justify-center bg-white ${c.photoActivite ? '' : 'border-[3px] border-[#4472c4] p-1.5'}`}>
+        <div className={`mt-auto mb-6 flex h-[300px] min-h-[140px] shrink items-center justify-center overflow-hidden bg-white ${c.photoActivite ? '' : 'border-[3px] border-[#4472c4] p-1.5'}`}>
           {c.photoActivite ? (
             <img
               src={c.photoActivite}
@@ -192,10 +179,10 @@ function CoverPage({ rapport, periodeLabel }: { rapport: Rapport; periodeLabel: 
           )}
         </div>
 
-        <div className="-mx-10 bg-[#ed7d31] px-10 py-6 text-white">
+        <div className="-mx-10 bg-[#ed7d31] px-10 py-4 text-white">
           <p className="text-center text-[14px] font-semibold">Rapport réalisé par :</p>
           <p className="mt-1.5 text-center text-[14px] font-bold">{c.nomStagiaire || 'Nom et prénom'}</p>
-          <div className="mt-4 grid grid-cols-2 gap-x-8">
+          <div className="mt-3 grid grid-cols-2 gap-x-8">
             <div>
               <p className="text-[13.5px] font-semibold">Tuteur pédagogique :</p>
               <p className="mt-1 text-[13.5px] font-bold">{c.tuteurPedagogique || 'Nom et prénom'}</p>
@@ -205,16 +192,12 @@ function CoverPage({ rapport, periodeLabel }: { rapport: Rapport; periodeLabel: 
               <p className="mt-1 text-[13.5px] font-bold">{c.tuteurIndustriel || 'Nom et prénom'}</p>
             </div>
           </div>
-          <div className="mt-4">
+          <div className="mt-3">
             <p className="text-[13.5px] font-semibold">
               Membre de jury{c.membresJury.length > 0 ? ` : ${c.membresJury.length}` : ' :'}
             </p>
             {c.membresJury.length > 0 ? (
-              c.membresJury.map((m) => (
-                <p key={m} className="mt-1 text-[13.5px]">
-                  {m}
-                </p>
-              ))
+              <p className="mt-1 text-[13.5px]">{c.membresJury.join(', ')}</p>
             ) : (
               <p className="mt-1 text-[13.5px]">M. XXXXXXX / Mme XXXXXXX</p>
             )}
@@ -226,6 +209,7 @@ function CoverPage({ rapport, periodeLabel }: { rapport: Rapport; periodeLabel: 
 }
 
 type EditHandler = (source: 'entreprise' | 'section', field: string, value: string) => void
+export type { EditHandler }
 
 // Drag state shared across all sections — stored in a ref passed down
 interface DragState {
@@ -258,7 +242,27 @@ function computeMoveTargets(parts: ReportPart[]): MoveTarget[] {
   return targets
 }
 
-function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragState, setDragState, onDragEnd, organigramme, organigrammes, primaryColor, moveTargets, onMoveImage }: { 
+// One-click text removal, mirroring the title × — clears the block's text through
+// the same onSave path as manual deletion, so persistence behaves identically.
+function Removable({ onRemove, label, children }: { onRemove?: () => void; label: string; children: React.ReactNode }) {
+  if (!onRemove) return <>{children}</>
+  return (
+    <div className="group/text relative">
+      {children}
+      <button
+        type="button"
+        title={label}
+        aria-label={label}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRemove() }}
+        className="absolute -right-6 top-0 flex h-5 w-5 items-center justify-center rounded-full border border-neutral-300 bg-white/90 text-[10px] text-neutral-400 opacity-40 transition-opacity hover:text-red-500 print:hidden sm:opacity-0 sm:group-hover/text:opacity-100 sm:group-focus-within/text:opacity-100"
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
+function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragState, setDragState, onDragEnd, organigramme, organigrammes, primaryColor, moveTargets, onMoveImage, onTitleEdit }: {
   part: ReportPart
   images: SectionImage[]
   onEdit?: EditHandler
@@ -272,6 +276,7 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
   primaryColor?: string
   moveTargets?: MoveTarget[]
   onMoveImage?: (imgId: string, fromSection: string, toSection: string, toBlockIndex: number) => void
+  onTitleEdit?: (field: string, value: string) => void
 }) {
   const [dropOverBlock, setDropOverBlock] = useState<number | null>(null)
 
@@ -286,9 +291,20 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
     return (
       <div data-part-content={part.key}>
         {part.titre && part.titre.trim() !== '' && (
-          <h2 className="text-center font-bold" style={{ color: BLEU, fontSize: 'var(--doc-title-size)' }}>
-            {part.titre}
-          </h2>
+          onTitleEdit ? (
+            <EditableTitle
+              tag="h2"
+              text={part.titre}
+              onSave={(v) => onTitleEdit(`stepTitle:${part.key}`, v)}
+              onRemove={() => onTitleEdit(`stepTitle:${part.key}`, '')}
+              className="text-center font-bold"
+              style={{ color: BLEU, fontSize: 'var(--doc-title-size)' }}
+            />
+          ) : (
+            <h2 className="text-center font-bold" style={{ color: BLEU, fontSize: 'var(--doc-title-size)' }}>
+              {part.titre}
+            </h2>
+          )
         )}
         <div className="mt-8">
           <OrgChart nodes={orgData?.nodes ?? []} primaryColor={primaryColor} />
@@ -314,6 +330,12 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
   const handleParagraphsSave = (newText: string) => {
     if (!onEdit || !part.editPath) return
     const { stepId, fieldIds } = part.editPath
+    if (!newText.trim()) {
+      // Clearing merged text (e.g. Remerciements = personnes + raisons) must
+      // clear every contributing field, otherwise the surviving fields resurrect.
+      for (const fid of fieldIds) onEdit('section', `${stepId}:${fid}`, '')
+      return
+    }
     onEdit('section', `${stepId}:${fieldIds[0]}`, newText)
   }
 
@@ -352,9 +374,20 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
     <div data-part-content={part.key}>
       {/* Level 1: unnumbered — omit entirely if empty */}
       {part.titre && part.titre.trim() !== '' && (
-        <h2 className="text-center font-bold" style={{ color: BLEU, fontSize: 'var(--doc-title-size)' }}>
-          {part.titre}
-        </h2>
+        onTitleEdit ? (
+          <EditableTitle
+            tag="h2"
+            text={part.titre}
+            onSave={(v) => onTitleEdit(`stepTitle:${part.key}`, v)}
+            onRemove={() => onTitleEdit(`stepTitle:${part.key}`, '')}
+            className="text-center font-bold"
+            style={{ color: BLEU, fontSize: 'var(--doc-title-size)' }}
+          />
+        ) : (
+          <h2 className="text-center font-bold" style={{ color: BLEU, fontSize: 'var(--doc-title-size)' }}>
+            {part.titre}
+          </h2>
+        )
       )}
       <div className="mt-5">
         {blocks.map((b, bi) => {
@@ -373,9 +406,21 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
             >
               {/* Level 2: numbered (1., 2., ...) — omit entirely if empty */}
               {b.titre && b.titre.trim() !== '' && (
-                <h3 className="font-semibold" style={{ color: BLEU, fontSize: 'var(--doc-subtitle-size)' }}>
-                  {(b as any).numero !== undefined ? `${(b as any).numero}. ${b.titre}` : b.titre}
-                </h3>
+                onTitleEdit && (b.id || b.editPath) ? (
+                  <EditableTitle
+                    tag="h3"
+                    text={b.titre}
+                    prefixNode={(b as any).numero !== undefined ? `${(b as any).numero}.` : undefined}
+                    onSave={(v) => onTitleEdit(b.id ? `fieldLabel:${part.key}:${b.id}` : `titleOverride:${b.editPath!.source}:${b.editPath!.field}`, v)}
+                    onRemove={() => onTitleEdit(b.id ? `fieldLabel:${part.key}:${b.id}` : `titleOverride:${b.editPath!.source}:${b.editPath!.field}`, '')}
+                    className="font-semibold"
+                    style={{ color: BLEU, fontSize: 'var(--doc-subtitle-size)' }}
+                  />
+                ) : (
+                  <h3 className="font-semibold" style={{ color: BLEU, fontSize: 'var(--doc-subtitle-size)' }}>
+                    {(b as any).numero !== undefined ? `${(b as any).numero}. ${b.titre}` : b.titre}
+                  </h3>
+                )
               )}
               {(b as any).isOrganigramme ? (
                 <div className="mt-4">
@@ -388,6 +433,7 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
                       key={img.id}
                       img={img}
                       onUpdate={onImagesChange ? (patch) => handleUpdate(img.id, patch) : undefined}
+                      onRemove={onImagesChange ? () => onImagesChange(images.filter((i) => i.id !== img.id)) : undefined}
                       onDragStart={(e) => handleImgDragStart(e, img.id)}
                       onDragEnd={handleImgDragEnd}
                       isDragging={dragState?.imgId === img.id}
@@ -396,6 +442,7 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
                     />
                   ))}
                   {b.paragraphes ? (
+                    <Removable onRemove={onEdit ? () => handleParagraphsSave('') : undefined} label="Supprimer ce texte">
                     <div className="space-y-3.5" style={{ fontSize: 'var(--doc-body-size)', lineHeight: 'var(--doc-line-spacing)', textAlign: 'var(--doc-text-align)' as any }}>
                       <EditableText
                         text={b.paragraphes.join('\n\n')}
@@ -404,7 +451,9 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
                         className="whitespace-pre-wrap"
                       />
                     </div>
+                    </Removable>
                   ) : b.texte && b.texte.trim() !== '' ? (
+                    <Removable onRemove={onEdit && b.editPath ? () => onEdit(b.editPath!.source, b.editPath!.field, '') : undefined} label="Supprimer ce texte">
                     <EditableText
                       text={b.texte}
                       placeholder="Cliquez ici pour rédiger..."
@@ -412,6 +461,7 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
                       className={`${b.titre && b.titre.trim() !== '' ? 'mt-2.5' : ''} whitespace-pre-wrap`}
                       style={{ fontSize: 'var(--doc-body-size)', lineHeight: 'var(--doc-line-spacing)', textAlign: 'var(--doc-text-align)' as any }}
                     />
+                    </Removable>
                   ) : onEdit && b.editPath ? (
                     <EditableText
                       text=""
@@ -431,13 +481,25 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
                     <div key={item.id} className="pl-4 border-l-2 border-line/40">
                       {/* Level 3 heading: "a/ Titre" — omit if titre is empty */}
                       {item.titre && item.titre.trim() !== '' && (
-                        <h4
-                          className="font-semibold text-ink"
-                          style={{ fontSize: 'var(--doc-body-size)', fontFamily: 'var(--doc-title-font)' }}
-                        >
-                          <span style={{ color: BLEU, marginRight: '0.375rem' }}>{item.prefix || 'a/'}</span>
-                          {item.titre}
-                        </h4>
+                        onTitleEdit && (item.id || item.editPath) ? (
+                          <EditableTitle
+                            tag="h4"
+                            text={item.titre}
+                            prefixNode={<span style={{ color: BLEU }}>{item.prefix || 'a/'}</span>}
+                            onSave={(v) => onTitleEdit(item.id ? `fieldLabel:${part.key}:${item.id}` : `titleOverride:${item.editPath!.source}:${item.editPath!.field}`, v)}
+                            onRemove={() => onTitleEdit(item.id ? `fieldLabel:${part.key}:${item.id}` : `titleOverride:${item.editPath!.source}:${item.editPath!.field}`, '')}
+                            className="font-semibold text-ink"
+                            style={{ fontSize: 'var(--doc-body-size)', fontFamily: 'var(--doc-title-font)' }}
+                          />
+                        ) : (
+                          <h4
+                            className="font-semibold text-ink"
+                            style={{ fontSize: 'var(--doc-body-size)', fontFamily: 'var(--doc-title-font)' }}
+                          >
+                            <span style={{ color: BLEU, marginRight: '0.375rem' }}>{item.prefix || 'a/'}</span>
+                            {item.titre}
+                          </h4>
+                        )
                       )}
                       {item.isOrganigramme ? (
                         <div className="mt-2">
@@ -445,6 +507,7 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
                         </div>
                       ) : (
                         item.texte && item.texte.trim() !== '' ? (
+                          <Removable onRemove={onEdit && item.editPath ? () => onEdit(item.editPath!.source, item.editPath!.field, '') : undefined} label="Supprimer ce texte">
                           <EditableText
                             text={item.texte}
                             placeholder="Cliquez ici pour rédiger..."
@@ -452,6 +515,7 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
                             className={`${item.titre && item.titre.trim() !== '' ? 'mt-1.5' : ''} whitespace-pre-wrap`}
                             style={{ fontSize: 'var(--doc-body-size)', lineHeight: 'var(--doc-line-spacing)', textAlign: 'var(--doc-text-align)' as any }}
                           />
+                          </Removable>
                         ) : onEdit && item.editPath ? (
                           <EditableText
                             text=""
@@ -474,6 +538,7 @@ function PartContent({ part, images, onEdit, onImagesChange, onCrossMove, dragSt
             key={img.id}
             img={{ ...img, side: img.side ?? 'center' }}
             onUpdate={onImagesChange ? (patch) => handleUpdate(img.id, patch) : undefined}
+            onRemove={onImagesChange ? () => onImagesChange(images.filter((i) => i.id !== img.id)) : undefined}
             onDragStart={(e) => handleImgDragStart(e, img.id)}
             onDragEnd={handleImgDragEnd}
             isDragging={dragState?.imgId === img.id}
@@ -527,11 +592,13 @@ export function PreviewA4({
   onEdit,
   onImagesChange,
   onFicheChange,
+  onTitleEdit,
 }: {
   rapport: Rapport
   onEdit?: EditHandler
   onImagesChange?: (sectionId: string, imgs: SectionImage[]) => void
   onFicheChange?: (ficheId: string, patch: Partial<FicheTechnique>) => void
+  onTitleEdit?: (field: string, value: string) => void
 }) {
   const c = rapport.couverture
   const parts = buildReportParts(rapport)
@@ -617,6 +684,7 @@ export function PreviewA4({
       primaryColor={rapport.style?.primaryColor}
       moveTargets={moveTargets}
       onMoveImage={moveImageToTarget}
+      onTitleEdit={onTitleEdit}
     />
   )
 
