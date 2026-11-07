@@ -1,8 +1,8 @@
-import { loadAllMeta, loadReportData, loadImagesByReportId, saveMeta, saveReportData, saveImage } from './storageV3'
-import { persistRapport } from './storage'
-import type { ReportMeta, ReportData, StoredImage, Rapport } from '../types'
+import { loadAllMeta, loadReportData, loadImagesByReportId, saveMeta, saveReportData, saveImage, persistRapport } from './storageV3'
+import { decodeImageDataUrl, isSafeImageDataUrl, sanitizeLegacyReport, sanitizeReportData, sanitizeReportMeta } from './backupSanitize'
+import type { ReportMeta, ReportData, StoredImage } from '../types'
 
-export interface BackupPayloadV3 {
+interface BackupPayloadV3 {
   app: 'rapport-stage'
   version: 3
   exportedAt: string
@@ -31,14 +31,6 @@ function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onerror = reject
     reader.readAsDataURL(blob)
   })
-}
-
-/**
- * Converts a Base64 data URL to a Blob for database storage
- */
-async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
-  const res = await fetch(dataUrl)
-  return res.blob()
 }
 
 /**
@@ -83,133 +75,104 @@ export async function createBackupV3(): Promise<BackupPayloadV3> {
  * Imports a backup file into the V3 database.
  * Supports both V3 (Object Stores with Blobs) and V1 (legacy JSON array).
  */
-export async function importBackupV3(raw: string): Promise<{ imported: number; total: number }> {
-  let parsed: any
+export interface ImportBackupResult {
+  imported: number
+  total: number
+  skippedImages: number
+  skippedReports: number
+}
+
+export async function importBackupV3(raw: string): Promise<ImportBackupResult> {
+  let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
     throw new Error('Le fichier de sauvegarde est illisible.')
   }
 
-  // Handle V3 format
-  if (parsed && parsed.app === 'rapport-stage' && parsed.version === 3 && Array.isArray(parsed.reports)) {
-    const v3 = parsed as BackupPayloadV3
-    let count = 0
+  const isRecord = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
 
-    // Restore images as Blobs in IndexedDB
-    if (Array.isArray(v3.images)) {
-      for (const img of v3.images) {
-        const blob = await dataUrlToBlob(img.dataUrl)
-        const stored: StoredImage = {
-          id: img.id,
-          reportId: img.reportId,
-          blob,
-          mimeType: img.mimeType,
-          width: img.width,
-          height: img.height,
-          size: img.size,
-          createdAt: Date.now(),
-        }
-        await saveImage(stored)
+  // Handle V3 format
+  if (isRecord(parsed) && parsed.app === 'rapport-stage' && parsed.version === 3 && Array.isArray(parsed.reports)) {
+    const v3 = parsed as unknown as BackupPayloadV3
+    const images = Array.isArray(v3.images) ? v3.images : []
+    const reports = v3.reports ?? []
+    let count = 0
+    let skippedImages = 0
+    let skippedReports = 0
+
+    // Restore images as Blobs in IndexedDB. Only embedded raster images are
+    // accepted — an http(s) URL here used to be fetched from the app origin.
+    for (const img of images) {
+      if (
+        !isRecord(img) ||
+        typeof img.id !== 'string' ||
+        typeof img.reportId !== 'string' ||
+        !isSafeImageDataUrl(img.dataUrl)
+      ) {
+        skippedImages += 1
+        continue
       }
+      const blob = await decodeImageDataUrl(img.dataUrl)
+      const stored: StoredImage = {
+        id: img.id,
+        reportId: img.reportId,
+        blob,
+        mimeType: typeof img.mimeType === 'string' ? img.mimeType : blob.type,
+        width: typeof img.width === 'number' && Number.isFinite(img.width) ? img.width : 0,
+        height: typeof img.height === 'number' && Number.isFinite(img.height) ? img.height : 0,
+        size: blob.size,
+        createdAt: Date.now(),
+      }
+      await saveImage(stored)
     }
 
-    // Restore reports and metadata
-    for (const item of v3.reports) {
-      if (item.meta && item.data) {
-        await saveReportData(item.data)
-        await saveMeta({ ...item.meta, updatedAt: Date.now() })
-
-        // Also write to V1 (localStorage) so WorkspacePage can load it immediately
-        const v1Rapport: Rapport = {
-          id: item.data.id,
-          createdAt: item.meta.createdAt,
-          updatedAt: Date.now(),
-          couverture: item.data.couverture,
-          entreprise: item.data.entreprise,
-          sections: item.data.sections,
-          sectionsGenerated: item.data.sectionsGenerated,
-          images: item.data.images as Record<string, any[]> | undefined,
-          style: item.data.style,
-          pageBreaks: item.data.pageBreaks,
-          customSteps: item.data.customSteps,
-        }
-        await persistRapport(v1Rapport)
-
-        count++
+    // Restore reports and metadata, rejecting malformed entries that would
+    // otherwise crash the workspace on next render.
+    for (const item of reports) {
+      if (!isRecord(item)) {
+        skippedReports += 1
+        continue
       }
+      const meta = sanitizeReportMeta(item.meta)
+      const data = sanitizeReportData(item.data)
+      if (!meta || !data || meta.id !== data.id) {
+        skippedReports += 1
+        continue
+      }
+      await saveReportData(data)
+      await saveMeta({ ...meta, updatedAt: Date.now() })
+      count += 1
     }
 
     const total = (await loadAllMeta()).length
-    return { imported: count, total }
+    return { imported: count, total, skippedImages, skippedReports }
   }
 
   // Handle Legacy V1 format
   const v1Reports = Array.isArray(parsed)
     ? parsed
-    : parsed && Array.isArray(parsed.rapports)
-      ? parsed.rapports
+    : isRecord(parsed) && Array.isArray(parsed.rapports)
+      ? (parsed.rapports as unknown[])
       : null
 
   if (v1Reports && v1Reports.length > 0) {
     let count = 0
+    let skippedReports = 0
     for (const r of v1Reports) {
-      if (!r.id) continue
-
-      // Convert V1 images if present
-      const newImages: Record<string, any[]> = {}
-      if (r.images) {
-        for (const [sectionId, oldImages] of Object.entries(r.images as Record<string, any[]>)) {
-          newImages[sectionId] = []
-          for (const oldImg of oldImages) {
-            const storedImageId = `img_${crypto.randomUUID()}`
-            const blob = await dataUrlToBlob(oldImg.dataUrl)
-            await saveImage({
-              id: storedImageId,
-              reportId: r.id,
-              blob,
-              mimeType: 'image/png',
-              width: 1,
-              height: 1,
-              size: blob.size,
-              createdAt: Date.now(),
-            })
-            newImages[sectionId].push({
-              ...oldImg,
-              imageId: storedImageId,
-            })
-          }
-        }
+      const rapport = sanitizeLegacyReport(r)
+      if (!rapport) {
+        skippedReports += 1
+        continue
       }
-
-      await saveReportData({
-        id: r.id,
-        couverture: r.couverture,
-        entreprise: r.entreprise,
-        sections: r.sections,
-        sectionsGenerated: r.sectionsGenerated,
-        style: r.style,
-        pageBreaks: r.pageBreaks,
-        customSteps: r.customSteps,
-        images: newImages,
-      })
-
-      await saveMeta({
-        id: r.id,
-        createdAt: r.createdAt || Date.now(),
-        updatedAt: Date.now(),
-        studentName: r.couverture?.nomStagiaire || '',
-        companyName: r.entreprise?.nom || '',
-        periodeNumero: r.couverture?.periodeNumero || '',
-        sourceRecherche: r.entreprise?.sourceRecherche ?? null,
-        progressDone: 0,
-        progressTotal: 10,
-      })
-      count++
+      // persistRapport converts dataUrl images to Blobs and writes V3 stores
+      await persistRapport({ ...rapport, updatedAt: Date.now() })
+      count += 1
     }
 
     const total = (await loadAllMeta()).length
-    return { imported: count, total }
+    return { imported: count, total, skippedImages: 0, skippedReports }
   }
 
   throw new Error("Format de sauvegarde non reconnu.")

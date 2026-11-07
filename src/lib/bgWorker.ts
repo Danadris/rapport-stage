@@ -1,12 +1,15 @@
-import { removeBackground } from '@imgly/background-removal'
-
-const ctx = self as any
-
 type WorkerRequest = {
   id: number
   source: string
   publicPath?: string
 }
+
+interface WorkerScope {
+  onmessage: ((e: MessageEvent<WorkerRequest>) => Promise<void>) | null
+  postMessage: (message: unknown) => void
+}
+
+const ctx = self as unknown as WorkerScope
 
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -27,6 +30,11 @@ async function assertSelfHostedAssets(publicPath: string) {
 }
 
 async function loadImageSource(source: string): Promise<Blob> {
+  // Only embedded images may be sent here; a remote URL would be fetched by
+  // the worker from an imported backup-controlled field.
+  if (!/^data:image\/(png|jpeg|webp|gif|avif|bmp);base64,/i.test(source)) {
+    throw new Error("Source d'image invalide.")
+  }
   const response = await fetch(source)
   const contentType = response.headers.get('content-type') ?? ''
 
@@ -43,6 +51,7 @@ ctx.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   try {
     if (publicPath) await assertSelfHostedAssets(publicPath)
     const image = await loadImageSource(source)
+    const { removeBackground } = await import('@imgly/background-removal')
     const blob = await removeBackground(image, {
       ...(publicPath ? { publicPath } : {}),
       model: 'isnet_quint8',

@@ -45,7 +45,7 @@ export function TagInput({ values, onChange, placeholder }: TagInputProps) {
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault()
             commit()
           } else if (e.key === 'Backspace' && draft === '' && values.length > 0) {

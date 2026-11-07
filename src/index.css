@@ -46,6 +46,11 @@
     font-style: italic;
     pointer-events: none;
   }
+
+  .a4-page [data-part="couverture"] [class*="bg-[#ed7d31]"] [contenteditable="true"][data-placeholder]:empty::before,
+  .a4-page [data-part="couverture"] .bg-\[\#ed7d31\] [contenteditable="true"][data-placeholder]:empty::before {
+    color: rgba(255, 255, 255, 0.75);
+  }
 }
 
 @layer base {
@@ -146,6 +151,18 @@ html.dark {
     background: white;
     margin: 0;
     padding: 0;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  #root,
+  #root > div {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    position: static !important;
   }
 
   header, aside, nav,
@@ -153,17 +170,28 @@ html.dark {
     display: none !important;
   }
 
-  main {
-    padding: 0 !important;
-    background: transparent !important;
-    margin: 0 !important;
-  }
-
-  main > div {
+  /* Reset all outer wrappers around pages so margins, padding, flexbox, and overflow don't break pagination */
+  /* The editor chrome is hidden above, but this reset matches every non-page
+     div inside main. Exclude the hidden ones or `display:block !important`
+     wins and the sidebar/nav prints as a blank first page. */
+  main,
+  main div:not(.a4-page):not(.a4-page *):not([data-print-hide]):not(.print\:hidden) {
+    display: block !important;
     max-width: none !important;
     padding: 0 !important;
-    background: transparent !important;
     margin: 0 !important;
+    border: none !important;
+    background: transparent !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    position: static !important;
+  }
+
+  [style*="--preview-zoom"],
+  .print\:\!\[zoom\:1\] {
+    zoom: 1 !important;
   }
 
   .a4-page {
@@ -174,6 +202,26 @@ html.dark {
     border-radius: 0 !important;
     break-after: page;
     page-break-after: always;
+  }
+
+  /* Lock cover page strictly to 1 page in print */
+  [data-part="couverture"] {
+    height: 297mm !important;
+    max-height: 297mm !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  /* iOS WebKit does not paint images (or their CSS backgrounds) inside a
+     zoomed box when printing: the cover's logos and photo vanish while its
+     text and solid-colour banner survive. On paper the cover is already a
+     fixed A4 box with overflow:hidden, so drop the zoom context entirely
+     instead of scaling — the screen preview keeps its fit. */
+  [style*="--cover-fit"] {
+    zoom: normal !important;
   }
 
   .a4-page:last-child {
@@ -212,8 +260,22 @@ html.dark {
     display: none !important;
   }
 
+  .page-window:not([data-part="couverture"]) {
+    overflow: visible !important;
+  }
+
+  /* iOS Safari writing-mode:vertical-rl workaround: the ribbon text must have an
+     explicit height so WebKit's print compositor does not collapse it to 0. */
+  [data-part="couverture"] [class*="vertical-rl"],
+  [data-part="couverture"] .\\[writing-mode\\:vertical-rl\\] {
+    height: 297mm;
+    max-height: 297mm;
+    display: inline-block;
+  }
+
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+    -webkit-text-size-adjust: 100% !important;
   }
 }
