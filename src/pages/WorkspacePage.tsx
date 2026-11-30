@@ -1,3 +1,4 @@
+import { newId } from '../lib/id'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Navigate, useParams } from 'react-router-dom'
@@ -267,7 +268,7 @@ export function WorkspacePage() {
   const handleAddParagraph = () => {
     if (!rapport) return
     const current = rapport.textBlocks?.[step.id] ?? []
-    setTextBlocks(step.id, [...current, { id: crypto.randomUUID(), text: '' }])
+    setTextBlocks(step.id, [...current, { id: newId(), text: '' }])
   }
 
   // Everything the document can be asked to do, as one object: these callbacks
@@ -462,6 +463,7 @@ export function WorkspacePage() {
             rapport={rapport}
             actions={previewActions}
             zoom={zoom}
+            activePartId={step.id}
           />
         )}
       </div>

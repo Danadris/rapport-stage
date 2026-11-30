@@ -98,3 +98,46 @@ export function EditableText({ text, placeholder, onSave, className, style, show
     </p>
   )
 }
+
+/**
+ * A body of text made of several paragraphs.
+ *
+ * A single editable element with `white-space: pre-wrap` only gives a blank
+ * line between paragraphs, which reads as a continuous wall on a text-heavy
+ * page. Real block paragraphs carry their own spacing; `innerText` still round
+ * trips as blank-line-separated text, so editing and storage stay unchanged.
+ */
+export function EditableParagraphs({
+  text,
+  placeholder,
+  onSave,
+  className,
+  style,
+}: EditableTextProps) {
+  const ref = useRef<HTMLDivElement>(null)
+
+  const handleBlur = () => {
+    if (!ref.current || !onSave) return
+    const newText = ref.current.innerText.trim()
+    if (newText !== text) onSave(newText)
+  }
+
+  const parts = text.split(/\n\s*\n/)
+
+  return (
+    <div
+      ref={ref}
+      contentEditable={!!onSave}
+      suppressContentEditableWarning
+      onBlur={handleBlur}
+      aria-label={!text && onSave ? placeholder : undefined}
+      data-placeholder={!text && onSave ? placeholder : undefined}
+      className={`${className ?? ''} ${onSave ? 'min-h-[1em] cursor-text rounded-sm outline-none ring-transparent transition-all hover:ring-1 hover:ring-gold/40 focus:ring-2 focus:ring-gold/60 focus:bg-gold-soft/10' : ''}`}
+      style={style}
+    >
+      {parts.map((part, i) => (
+        <p key={i} style={i > 0 ? { marginTop: '1.5em' } : undefined}>{part}</p>
+      ))}
+    </div>
+  )
+}

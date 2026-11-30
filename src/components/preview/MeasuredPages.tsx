@@ -110,6 +110,7 @@ export function MeasuredPages({
   return (
     <div
       {...rest}
+      lang="fr"
       data-pages={layout?.pages ?? 1}
       className={`w-full space-y-10 print:space-y-0 ${className ?? ''}`}
       style={style}

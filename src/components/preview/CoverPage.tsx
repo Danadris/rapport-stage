@@ -199,6 +199,7 @@ export function CoverPage({
   return (
     <div
       data-part="couverture"
+      lang="fr"
       className="a4-page mx-auto flex h-[1123px] w-[794px] overflow-hidden bg-white text-[#1f1d1a] shadow-[0_2px_16px_rgba(61,56,50,0.14)] print:h-[297mm] print:w-[210mm] print:shadow-none [&_span]:!font-[family-name:var(--doc-title-font)] [&_p.text-\[16px\]]:!font-[family-name:var(--doc-title-font)]"
       style={{ fontFamily: 'var(--doc-body-font)' }}
     >
@@ -242,7 +243,7 @@ export function CoverPage({
         className="flex min-w-0 flex-1 flex-col px-10 pt-4 [zoom:var(--cover-fit,1)]"
         style={{ '--cover-fit': fit } as React.CSSProperties}
       >
-        <div className="flex items-start justify-between gap-6">
+        <div className="mb-12 flex items-start justify-between gap-6">
           {/*
             iOS WebKit's print path drops externally-loaded and data-URL images
             inside the cover's zoomed column. Paint these pictures into canvases
@@ -523,7 +524,12 @@ export function CoverPage({
 
         <div
           className="group/banner relative -mx-10 bg-[#ed7d31] px-10 text-white"
-          style={{ paddingTop: `${bannerPadding}px`, paddingBottom: `${bannerPadding}px` }}
+          style={{
+            paddingTop: `${bannerPadding}px`,
+            paddingBottom: `${bannerPadding}px`,
+            // Read back in print so the band size set in l'aperçu carries to paper.
+            ['--cover-banner-padding' as string]: `${bannerPadding}px`,
+          }}
         >
           {actions.onStyleChange && (
             <CoverSizeSlider

@@ -1,3 +1,4 @@
+import { newId } from '../lib/id'
 import { AlignCenter, AlignLeft, AlignRight, ChevronDown, ChevronUp, GripVertical, ImagePlus, Trash2, Scissors, Loader2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { SectionImage } from '../types'
@@ -44,7 +45,7 @@ export function ImageManager({ images, onChange, max = 6 }: ImageManagerProps) {
       if (typeof reader.result === 'string') {
         onChange([
           ...images,
-          { id: crypto.randomUUID(), dataUrl: reader.result, side: 'right', size: 'M' },
+          { id: newId(), dataUrl: reader.result, side: 'right', size: 'M' },
         ])
       }
     }

@@ -1,7 +1,7 @@
 
 import { cx } from '../../lib/cx'
 import type { Organigramme, SectionImage, TextBlock } from '../../types'
-import { EditableText, EditableTitle } from './EditableText'
+import { EditableParagraphs, EditableText, EditableTitle } from './EditableText'
 import { Figure } from './Figure'
 import type { MoveTarget } from './moveTargets'
 import { TextBlockView } from './TextBlockView'
@@ -380,17 +380,24 @@ export function PartContent({
                   ))}
                   {b.paragraphes ? (
                     <Removable onRemove={actions.onEdit ? () => { handleParagraphsSave(''); notifyDeleted() } : undefined} label="Supprimer ce texte">
-                    <div className="space-y-3.5" style={DOC_BODY_STYLE}>
-                      <EditableText
-                        text={b.paragraphes.join('\n\n')}
-                        placeholder="Cliquez ici pour rédiger..."
-                        onSave={actions.onEdit ? handleParagraphsSave : undefined}
-                        className="whitespace-pre-wrap"
-                      />
-                    </div>
+                    <EditableParagraphs
+                      text={b.paragraphes.join('\n\n')}
+                      placeholder="Cliquez ici pour rédiger..."
+                      onSave={actions.onEdit ? handleParagraphsSave : undefined}
+                      style={DOC_BODY_STYLE}
+                    />
                     </Removable>
                   ) : b.texte && b.texte.trim() !== '' ? (
                     <Removable onRemove={actions.onEdit && b.editPath ? () => { actions.onEdit?.(b.editPath!.source, b.editPath!.field, ''); notifyDeleted() } : undefined} label="Supprimer ce texte">
+                    {b.texte.includes('\n\n') ? (
+                      <EditableParagraphs
+                        text={b.texte}
+                        placeholder="Cliquez ici pour rédiger..."
+                        onSave={actions.onEdit && b.editPath ? (v) => actions.onEdit?.(b.editPath!.source, b.editPath!.field, v) : undefined}
+                        className={b.titre && b.titre.trim() !== '' ? 'mt-2.5' : ''}
+                        style={DOC_BODY_STYLE}
+                      />
+                    ) : (
                     <EditableText
                       text={b.texte}
                       placeholder="Cliquez ici pour rédiger..."
@@ -398,6 +405,7 @@ export function PartContent({
                       className={`${b.titre && b.titre.trim() !== '' ? 'mt-2.5' : ''} whitespace-pre-wrap`}
                       style={DOC_BODY_STYLE}
                     />
+                    )}
                     </Removable>
                   ) : actions.onEdit && b.editPath ? (
                     <EditableText

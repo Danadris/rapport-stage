@@ -1,5 +1,6 @@
 import type { Couverture, Entreprise, SectionImage, TextBlock, WizardStep } from '../types'
 import { moveBlock } from '../lib/blockModel'
+import { applyTitleEdit } from '../lib/titleEdit'
 import type { SetRapportWithHistory } from './useCouvertureEntreprise'
 
 export function usePreviewEdits({
@@ -80,60 +81,28 @@ export function usePreviewEdits({
       patchEntreprise({ [field]: value } as Partial<Entreprise>)
     } else {
       const [stepId, fieldId] = field.split(':')
-      setRapportWithHistory((r) =>
-        r
-          ? {
-              ...r,
-              sectionsGenerated: {
-                ...(r.sectionsGenerated ?? {}),
-                [stepId]: { ...(r.sectionsGenerated?.[stepId] ?? {}), [fieldId]: value },
-              },
-              updatedAt: Date.now(),
-            }
-          : r,
-      )
+      setRapportWithHistory((r) => {
+        if (!r) return r
+        const notes = { ...(r.sections[stepId] ?? {}) }
+        // Clearing a paragraph in the aperçu must clear the notes too. With the
+        // generated copy gone, the document would otherwise fall back to them
+        // and the text the student just deleted would come straight back.
+        if (value.trim() === '') delete notes[fieldId]
+        return {
+          ...r,
+          sections: value.trim() === '' ? { ...r.sections, [stepId]: notes } : r.sections,
+          sectionsGenerated: {
+            ...(r.sectionsGenerated ?? {}),
+            [stepId]: { ...(r.sectionsGenerated?.[stepId] ?? {}), [fieldId]: value },
+          },
+          updatedAt: Date.now(),
+        }
+      })
     }
   }
 
-  const handlePreviewTitleEdit = (field: string, value: string) => {
-    if (field.startsWith('stepTitle:')) {
-      const stepId = field.slice('stepTitle:'.length)
-      setRapportWithHistory((r) =>
-        r
-          ? {
-              ...r,
-              customSteps: r.customSteps?.map((s) => (s.id === stepId ? { ...s, titre: value } : s)),
-              titleOverrides: r.customSteps ? r.titleOverrides : { ...(r.titleOverrides ?? {}), [`step:${stepId}`]: value },
-              updatedAt: Date.now(),
-            }
-          : r,
-      )
-      return
-    }
-    if (field.startsWith('titleOverride:')) {
-      const key = field.slice('titleOverride:'.length)
-      setRapportWithHistory((r) =>
-        r ? { ...r, titleOverrides: { ...(r.titleOverrides ?? {}), [key]: value }, updatedAt: Date.now() } : r,
-      )
-      return
-    }
-    if (field.startsWith('fieldLabel:')) {
-      const [stepId, fieldId] = field.slice('fieldLabel:'.length).split(':')
-      setRapportWithHistory((r) =>
-        r
-          ? {
-              ...r,
-              customSteps: r.customSteps?.map((s) =>
-                s.id === stepId && 'fields' in s && s.fields
-                  ? { ...s, fields: s.fields.map((f) => (f.id === fieldId ? { ...f, label: value } : f)) }
-                  : s,
-              ),
-              updatedAt: Date.now(),
-            }
-          : r,
-      )
-    }
-  }
+  const handlePreviewTitleEdit = (field: string, value: string) =>
+    setRapportWithHistory((r) => applyTitleEdit(r, field, value))
 
   return {
     setNote,

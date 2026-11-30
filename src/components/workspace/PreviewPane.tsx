@@ -9,12 +9,15 @@ export function PreviewPane({
   actions,
   zoom,
   compact,
+  activePartId,
 }: {
   rapport: Rapport
   actions: PreviewActions
   zoom: number
   /** Beside the form instead of full width: padding tightens, the page is the point. */
   compact?: boolean
+  /** In Aperçu, open on the section being edited instead of the cover. */
+  activePartId?: string
 }) {
   const [wrapWidth, setWrapWidth] = useState<number | null>(null)
   const previewWrapRef = useRef<HTMLDivElement>(null)
@@ -31,6 +34,22 @@ export function PreviewPane({
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+
+  // Entering the full preview from a step should land on that step's page, not
+  // back at the cover. The document is re-rendered on the same commit, so wait
+  // one frame for the page windows before looking for the part.
+  useEffect(() => {
+    if (!activePartId || compact) return
+    const wrap = previewWrapRef.current
+    if (!wrap) return
+    const frame = requestAnimationFrame(() => {
+      const part = Array.from(wrap.querySelectorAll<HTMLElement>('[data-part]')).find(
+        (el) => el.dataset.part === activePartId,
+      )
+      part?.scrollIntoView({ block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activePartId, compact])
 
   const fitZoom = Math.min(1, ((wrapWidth ?? 0) - 16) / 794)
   const previewZoom = Math.max(0.2, fitZoom * (zoom / 100))

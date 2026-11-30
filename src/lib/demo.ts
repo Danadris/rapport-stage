@@ -1,3 +1,4 @@
+import { newId } from './id'
 import type { Rapport } from '../types'
 import { emptyCouverture, emptyEntreprise } from '../types'
 import demoPain from '../assets/demo/pain-levain.jpg'
@@ -6,7 +7,7 @@ import demoEntremets from '../assets/demo/entremets.jpg'
 export function createRapport(partial?: Partial<Rapport>): Rapport {
   const now = Date.now()
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     createdAt: now,
     updatedAt: now,
     couverture: emptyCouverture(),

@@ -1,3 +1,4 @@
+import { newId } from '../lib/id'
 import { X, ListChecks, PencilLine, Plus, Trash2, ArrowUp, ArrowDown, Building2 } from 'lucide-react'
 import { useState } from 'react'
 import { WIZARD_STEPS } from '../data/sections'
@@ -25,11 +26,11 @@ interface CustomSection {
 export function PlanPickerModal({ onConfirm, onClose }: PlanPickerModalProps) {
   const [tab, setTab] = useState<'officiel' | 'personnalise'>('officiel')
   const [sections, setSections] = useState<CustomSection[]>([
-    { id: crypto.randomUUID(), titre: '' },
+    { id: newId(), titre: '' },
   ])
 
   const addSection = () =>
-    setSections((prev) => [...prev, { id: crypto.randomUUID(), titre: '' }])
+    setSections((prev) => [...prev, { id: newId(), titre: '' }])
 
   const removeSection = (id: string) =>
     setSections((prev) => prev.filter((s) => s.id !== id))

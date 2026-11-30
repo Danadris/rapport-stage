@@ -1,3 +1,4 @@
+import { newId } from '../../lib/id'
 import { useState } from 'react'
 import { Plus, Trash2, ChefHat, GripVertical } from 'lucide-react'
 import type { FicheTechnique, FicheIngredient, SectionImage, Entreprise, MaterielItem } from '../../types'
@@ -8,13 +9,13 @@ import { useFicheAi } from './useFicheAi'
 
 function newFiche(): FicheTechnique {
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     nom: '',
     famille: 'patisserie',
     nbPieces: '',
     poidsUnitaire: '',
     duree: '',
-    ingredients: [{ id: crypto.randomUUID(), ingredient: '', quantite: '' }],
+    ingredients: [{ id: newId(), ingredient: '', quantite: '' }],
     materiel: '',
     etapes: '',
     conseils: '',
@@ -22,11 +23,11 @@ function newFiche(): FicheTechnique {
 }
 
 function newIngredient(): FicheIngredient {
-  return { id: crypto.randomUUID(), ingredient: '', quantite: '' }
+  return { id: newId(), ingredient: '', quantite: '' }
 }
 
 function newMateriel(): MaterielItem {
-  return { id: crypto.randomUUID(), nom: '', utilisation: '', size: 'M' }
+  return { id: newId(), nom: '', utilisation: '', size: 'M' }
 }
 
 interface Props {
@@ -106,7 +107,7 @@ export function FicheTechniqueStep({ fiches, onChange, materiels = [], onMaterie
     const reader = new FileReader()
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        onImagesChange(activeFiche.id, [{ id: crypto.randomUUID(), dataUrl: reader.result, side: 'right', size: 'M' }])
+        onImagesChange(activeFiche.id, [{ id: newId(), dataUrl: reader.result, side: 'right', size: 'M' }])
       }
     }
     reader.readAsDataURL(file)

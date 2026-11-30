@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Rapport, SectionImage } from '../types'
 
 /**
@@ -17,7 +17,7 @@ export function useRapportHistory(
   const imageLiveUrls = useRef(new Map<string, string>())
   const lastEditTime = useRef(0)
 
-  const stripBinaryForHistory = (r: Rapport): Rapport => {
+  const stripBinaryForHistory = useCallback((r: Rapport): Rapport => {
     if (!r.images) return r
     const lightImages: Record<string, SectionImage[]> = {}
     for (const [sectionId, imgs] of Object.entries(r.images)) {
@@ -27,9 +27,9 @@ export function useRapportHistory(
       })
     }
     return { ...r, images: lightImages }
-  }
+  }, [])
 
-  const restoreLiveImages = (r: Rapport): Rapport => {
+  const restoreLiveImages = useCallback((r: Rapport): Rapport => {
     if (!r.images) return r
     const restoredImages: Record<string, SectionImage[]> = {}
     for (const [sectionId, imgs] of Object.entries(r.images)) {
@@ -41,7 +41,7 @@ export function useRapportHistory(
       })
     }
     return { ...r, images: restoredImages }
-  }
+  }, [])
 
   const setRapportWithHistory = (
     updater: Rapport | ((prev: Rapport | null) => Rapport | null),
@@ -65,14 +65,14 @@ export function useRapportHistory(
     })
   }
 
-  const resetHistory = () => {
+  const resetHistory = useCallback(() => {
     historyRef.current = []
     futureRef.current = []
     setCanUndo(false)
     setCanRedo(false)
-  }
+  }, [])
 
-  const undo = () => {
+  const undo = useCallback(() => {
     if (historyRef.current.length === 0) return
     setRapport((prev) => {
       const previousRaw = historyRef.current[historyRef.current.length - 1]
@@ -83,9 +83,9 @@ export function useRapportHistory(
       setSaveStatus('saving')
       return restoreLiveImages(previousRaw)
     })
-  }
+  }, [setRapport, setSaveStatus, stripBinaryForHistory, restoreLiveImages])
 
-  const redo = () => {
+  const redo = useCallback(() => {
     if (futureRef.current.length === 0) return
     setRapport((prev) => {
       const nextRaw = futureRef.current[0]
@@ -96,7 +96,7 @@ export function useRapportHistory(
       setSaveStatus('saving')
       return restoreLiveImages(nextRaw)
     })
-  }
+  }, [setRapport, setSaveStatus, stripBinaryForHistory, restoreLiveImages])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -105,7 +105,7 @@ export function useRapportHistory(
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [])
+  }, [undo, redo])
 
   return { canUndo, setCanUndo, canRedo, setCanRedo, setRapportWithHistory, undo, redo, resetHistory }
 }

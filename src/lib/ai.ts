@@ -1,3 +1,4 @@
+import { newId } from './id'
 import type { Entreprise, FicheIngredient, OrgNode } from '../types'
 import { loadSettings } from './storageV3'
 import { rechercheEntreprise as rechercheEntrepriseLocale, genererOrganigrammeOffline } from './ai-stub'
@@ -77,7 +78,7 @@ function genererFicheOffline(nom: string): FicheGenerationResult {
     nbPieces: '12',
     poidsUnitaire: '80 g',
     duree: '2h30',
-    ingredients: base.map((i) => ({ id: crypto.randomUUID(), ...i })),
+    ingredients: base.map((i) => ({ id: newId(), ...i })),
     materiel: 'Pétrin, batteur, plan de travail inox, balance de précision, thermomètre, moules adaptés, plaque de cuisson, spatule coudée.',
     etapes: [
       `Peser tous les ingrédients pour la réalisation du ${nom}.`,
@@ -157,7 +158,7 @@ Réponds uniquement en JSON.`
   const rawIngredients = Array.isArray(rec.ingredients) ? rec.ingredients : []
   const ingredients = rawIngredients
     .filter((i): i is Record<string, unknown> => typeof i === 'object' && i !== null && Boolean((i as Record<string, unknown>).ingredient))
-    .map((i) => ({ id: crypto.randomUUID(), ingredient: String(i.ingredient ?? ''), quantite: String(i.quantite ?? '') }))
+    .map((i) => ({ id: newId(), ingredient: String(i.ingredient ?? ''), quantite: String(i.quantite ?? '') }))
 
   return {
     famille,
@@ -410,7 +411,7 @@ Règles :
     return parsed
       .filter((n): n is Record<string, unknown> => typeof n === 'object' && n !== null)
       .map((n) => ({
-        id: String(n.id || crypto.randomUUID()),
+        id: String(n.id || newId()),
         name: String(n.name || '—'),
         title: String(n.title || 'Poste'),
         parentId: n.parentId ? String(n.parentId) : undefined,

@@ -1,4 +1,4 @@
-import type { Rapport } from '../types'
+import type { Rapport, WizardStep } from '../types'
 
 export interface ReportEditPath {
   source: 'entreprise' | 'section'
@@ -62,7 +62,7 @@ export type TextSizeKey = keyof typeof TEXT_SIZES
  */
 export const COVER_SIZES = {
   ribbon: { key: 'coverRibbonWidth', label: 'Ruban bleu', min: 70, max: 140, step: 2, fallback: 104 },
-  banner: { key: 'coverBannerPadding', label: 'Bandeau orange', min: 8, max: 28, step: 2, fallback: 16 },
+  banner: { key: 'coverBannerPadding', label: 'Bandeau orange', min: 8, max: 80, step: 2, fallback: 16 },
 } as const
 
 export type CoverSizeKey = keyof typeof COVER_SIZES
@@ -150,10 +150,12 @@ function toParagraphs(text: string): string[] {
 
 function note(rapport: Rapport, stepId: string, fieldId: string): string {
   const generated = rapport.sectionsGenerated?.[stepId]?.[fieldId]
-  // An explicitly saved value — even an empty string from clearing the text in
-  // the aperçu — wins over the manual notes. Only fall back to manual when no
-  // generated value exists at all, otherwise cleared text would resurrect.
-  if (generated !== undefined) return generated.trim()
+  // Generated text replaces the notes only while it actually says something.
+  // An empty generated value used to blank the paragraph even though the
+  // student's notes were still there — the letters simply vanished from the
+  // document with no way to see where they went. Clearing text in the aperçu
+  // clears both copies (see handlePreviewEdit), so there is nothing to resurrect.
+  if (generated !== undefined && generated.trim() !== '') return generated.trim()
   return rapport.sections[stepId]?.[fieldId]?.trim() || ''
 }
 
@@ -249,6 +251,74 @@ function conclusionPart(rapport: Rapport, key: string, titre: string): ReportPar
   }
 }
 
+/**
+ * Five "notes" steps keep a fixed layout in the canevas (remerciements,
+ * introduction, contexte, objectifs, conclusion), so their builders only read
+ * hardcoded field ids. A sous-titre added from l'édition is saved in
+ * `step.fields` but those builders never look at it — the editor shows it, the
+ * aperçu does not. Fold every field the fixed builder does not know into an
+ * ordinary numbered sous-section, with its level-3 children, so the two views
+ * agree. Titles and text still come from `sections`/`sectionsGenerated`.
+ */
+function withStepFields(rapport: Rapport, step: WizardStep, part: ReportPart): ReportPart {
+  const current = part.sousSections ?? []
+  const sections = current.map((s) => ({ ...s, items: s.items ? [...s.items] : undefined }))
+  const known = new Set(part.editPath?.fieldIds ?? [])
+  const fieldId = (path?: ReportEditPath): string | undefined => {
+    if (!path || path.source !== 'section') return undefined
+    const prefix = `${step.id}:`
+    return path.field.startsWith(prefix) ? path.field.slice(prefix.length) : undefined
+  }
+
+  // A point a/ can also be added under one of the fixed sous-sections.
+  for (const section of sections) {
+    const parentId = fieldId(section.editPath)
+    if (!parentId) continue
+    const have = new Set((section.items ?? []).map((item) => item.id))
+    const added = step.fields
+      .filter((f) => f.parentId === parentId && !have.has(f.id))
+      .map((f, ci) => ({
+        id: f.id,
+        titre: f.label,
+        prefix: f.prefix || `${String.fromCharCode(97 + (section.items?.length ?? 0) + ci)}/`,
+        texte: note(rapport, step.id, f.id),
+        editPath: { source: 'section' as const, field: `${step.id}:${f.id}` },
+        isOrganigramme: f.isOrganigramme ?? false,
+      }))
+    if (added.length) section.items = [...(section.items ?? []), ...added]
+  }
+
+  // Sub-titres that the fixed builder cannot know about.
+  let numero = sections.length + 1
+  for (const parent of step.fields.filter((f) => !f.parentId)) {
+    if (known.has(parent.id) || sections.some((s) => fieldId(s.editPath) === parent.id)) continue
+    const children = step.fields.filter((f) => f.parentId === parent.id)
+    sections.push({
+      id: parent.id,
+      titre: parent.label,
+      numero: numero++,
+      texte: note(rapport, step.id, parent.id),
+      items: children.length
+        ? children.map((child, ci) => ({
+            id: child.id,
+            titre: child.label,
+            prefix: child.prefix || `${String.fromCharCode(97 + ci)}/`,
+            texte: note(rapport, step.id, child.id),
+            editPath: { source: 'section' as const, field: `${step.id}:${child.id}` },
+            isOrganigramme: child.isOrganigramme ?? false,
+          }))
+        : undefined,
+      editPath: { source: 'section' as const, field: `${step.id}:${parent.id}` },
+      isOrganigramme: parent.isOrganigramme ?? false,
+    })
+  }
+
+  const unchanged =
+    sections.length === current.length &&
+    sections.every((s, i) => (s.items?.length ?? 0) === (current[i].items?.length ?? 0))
+  return unchanged ? part : { ...part, sousSections: sections }
+}
+
 export function buildReportParts(rapport: Rapport): ReportPart[] {
   if (rapport.customSteps) {
     const parts: ReportPart[] = []
@@ -286,23 +356,23 @@ export function buildReportParts(rapport: Rapport): ReportPart[] {
 
       // Standard explanatory sections render as merged paragraphs (identical to the official plan)
       if (step.id === 'remerciements') {
-        parts.push(remerciementsPart(rapport, step.id, step.titre))
+        parts.push(withStepFields(rapport, step, remerciementsPart(rapport, step.id, step.titre)))
         continue
       }
       if (step.id === 'introduction') {
-        parts.push(introductionPart(rapport, step.id, step.titre))
+        parts.push(withStepFields(rapport, step, introductionPart(rapport, step.id, step.titre)))
         continue
       }
       if (step.id === 'contexte') {
-        parts.push(contextePart(rapport, step.id, step.titre))
+        parts.push(withStepFields(rapport, step, contextePart(rapport, step.id, step.titre)))
         continue
       }
       if (step.id === 'objectifs') {
-        parts.push(objectifsPart(rapport, step.id, step.titre))
+        parts.push(withStepFields(rapport, step, objectifsPart(rapport, step.id, step.titre)))
         continue
       }
       if (step.id === 'conclusion') {
-        parts.push(conclusionPart(rapport, step.id, step.titre))
+        parts.push(withStepFields(rapport, step, conclusionPart(rapport, step.id, step.titre)))
         continue
       }
 

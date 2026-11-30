@@ -1,3 +1,4 @@
+import { newId } from '../../lib/id'
 import { useState } from 'react'
 import { Plus, Trash2, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
 import type { Entreprise, Organigramme, OrgNode } from '../../types'
@@ -36,7 +37,7 @@ export function OrganigrammeStep({ value, onChange, entreprise }: OrganigrammeSt
   // position (which was the main source of "why did this happen?" confusion).
   const handleAddNode = () => {
     const newNode: OrgNode = {
-      id: crypto.randomUUID(),
+      id: newId(),
       title: '',
       name: '',
       parentId: undefined,

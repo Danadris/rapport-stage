@@ -1,10 +1,20 @@
 import { Check, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import type { Rapport, WizardStep } from '../types'
 import { cx } from '../lib/cx'
 
 /** Steps that are always fixed and cannot be deleted */
 const FIXED_STEP_KINDS = new Set(['couverture', 'entreprise'])
+
+/** The official canevas, split into five readable phases — order never changes. */
+const PHASES = [
+  { label: 'Le dossier', ids: ['couverture', 'entreprise'] },
+  { label: 'Ouverture', ids: ['remerciements', 'introduction'] },
+  { label: "L'entreprise", ids: ['presentation', 'organigramme', 'activites'] },
+  { label: 'Le stage', ids: ['contexte', 'objectifs', 'deroulement', 'taches', 'fiche-technique'] },
+  { label: 'Bilan', ids: ['bilan', 'conclusion'] },
+]
+const phaseOf = (id: string) => PHASES.find((p) => p.ids.includes(id))?.label
 
 interface StepperProps {
   rapport: Rapport
@@ -74,14 +84,23 @@ export function Stepper({ rapport, steps, currentId, onSelect, onDeleteStep, onA
   return (
     <nav aria-label="Sections du rapport" className="py-4">
       <ol className="space-y-0.5">
-        {steps.map((step) => {
+        {steps.map((step, index) => {
           const done = stepComplete(rapport, step)
           const current = step.id === currentId
           const canDelete = onDeleteStep && !FIXED_STEP_KINDS.has(step.kind)
           const confirming = confirmingId === step.id
+          // Custom plans have their own order, so phase labels would lie.
+          const phase = rapport.customSteps ? null : phaseOf(step.id)
+          const showPhase = phase && phase !== (index > 0 ? phaseOf(steps[index - 1].id) : null)
 
           return (
-            <li key={step.id} className="group relative">
+            <Fragment key={step.id}>
+            {showPhase && (
+              <li aria-hidden className="px-3 pb-1 pt-4 first:pt-1">
+                <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-faint">{phase}</span>
+              </li>
+            )}
+            <li className="group relative">
               {/* Every step is clickable: reports are written out of order as
                   often as not — the cover last, the fiches first — and a locked
                   stepper only teaches people to fight the tool. Completion stays
@@ -157,6 +176,7 @@ export function Stepper({ rapport, steps, currentId, onSelect, onDeleteStep, onA
                 </div>
               )}
             </li>
+            </Fragment>
           )
         })}
       </ol>

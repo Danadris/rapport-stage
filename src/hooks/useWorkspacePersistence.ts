@@ -15,7 +15,7 @@ export function useWorkspacePersistence(id: string | undefined) {
   const [exportError, setExportError] = useState<string | null>(null)
   const loadingRapport = Boolean(id && loadedRapportId !== id)
 
-  const history = useRapportHistory(rapport, setRapport, setSaveStatus)
+  const { resetHistory, ...history } = useRapportHistory(rapport, setRapport, setSaveStatus)
   useRapportAutosave(rapport, loadingRapport, saveStatus, setSaveStatus)
 
   useEffect(() => {
@@ -26,7 +26,7 @@ export function useWorkspacePersistence(id: string | undefined) {
         if (cancelled) return
         setRapport(found ?? null)
         setLoadedRapportId(id)
-        history.resetHistory()
+        resetHistory()
         setSaveStatus('saved')
       })
       .catch(() => {
@@ -39,7 +39,7 @@ export function useWorkspacePersistence(id: string | undefined) {
       cancelled = true
       revokeReportUrls(id)
     }
-  }, [id])
+  }, [id, resetHistory])
 
   const handleExportPdf = () => {
     setShowExportMenu(false)

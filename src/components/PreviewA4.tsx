@@ -1,3 +1,4 @@
+import { newId } from '../lib/id'
 import { useEffect, useRef, useState, Fragment } from 'react'
 import type { Rapport, SectionImage } from '../types'
 import { usePageNumbers } from '../hooks/usePageNumbers'
@@ -213,7 +214,7 @@ export function PreviewA4({ rapport, actions }: {
                   ? (dataUrl: string) => {
                       const nextPhoto: SectionImage = currentPhoto
                         ? { ...currentPhoto, dataUrl }
-                        : { id: crypto.randomUUID(), dataUrl, side: 'right', size: 'M' }
+                        : { id: newId(), dataUrl, side: 'right', size: 'M' }
                       actions.onImagesChange?.(p.key, [nextPhoto])
                     }
                   : undefined

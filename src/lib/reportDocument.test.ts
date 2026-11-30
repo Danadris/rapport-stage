@@ -44,9 +44,16 @@ describe('buildReportParts official plan', () => {
     const p = buildReportParts(r).find((x) => x.key === 'contexte')!
     expect(p.paragraphes).toEqual(['genere'])
   })
-  it('explicit empty generated clears the text (no resurrect)', () => {
+  it('empty generated text keeps the manual notes visible', () => {
     const r = bareRapport()
     r.sections = { contexte: { rechercheStage: 'manuel' } }
+    r.sectionsGenerated = { contexte: { rechercheStage: '' } }
+    const p = buildReportParts(r).find((x) => x.key === 'contexte')!
+    expect(p.paragraphes).toEqual(['manuel'])
+  })
+  it('clearing both copies leaves the paragraph empty', () => {
+    const r = bareRapport()
+    r.sections = { contexte: { rechercheStage: '' } }
     r.sectionsGenerated = { contexte: { rechercheStage: '' } }
     const p = buildReportParts(r).find((x) => x.key === 'contexte')!
     expect(p.paragraphes).toEqual([])
@@ -76,6 +83,82 @@ describe('buildReportParts official plan', () => {
     intro.titre = 'Mon intro'
     const p = buildReportParts(r).find((x) => x.key === 'introduction')!
     expect(p.titre).toBe('Mon intro')
+  })
+})
+
+describe('custom plan sous-titres added to fixed steps', () => {
+  function customRapport(): Rapport {
+    const r = bareRapport()
+    r.customSteps = materializeSteps()
+    return r
+  }
+
+  it.each(['remerciements', 'introduction', 'contexte', 'objectifs', 'conclusion'])(
+    'renders a sous-titre added to %s',
+    (stepId) => {
+      const r = customRapport()
+      const step = r.customSteps!.find((s) => s.id === stepId)!
+      step.fields.push({ id: 'extra', label: 'Mon sous-titre', placeholder: '', examples: [] })
+      r.sections[stepId] = { extra: 'Mon texte' }
+
+      const part = buildReportParts(r).find((p) => p.key === stepId)!
+      const added = part.sousSections?.find((s) => s.id === 'extra')
+      expect(added).toMatchObject({
+        titre: 'Mon sous-titre',
+        texte: 'Mon texte',
+        editPath: { source: 'section', field: `${stepId}:extra` },
+      })
+    },
+  )
+
+  it('numbers the added sous-titre after the fixed ones', () => {
+    const r = customRapport()
+    const step = r.customSteps!.find((s) => s.id === 'conclusion')!
+    step.fields.push({ id: 'extra', label: 'Mon sous-titre', placeholder: '', examples: [] })
+    const part = buildReportParts(r).find((p) => p.key === 'conclusion')!
+    expect(part.sousSections?.map((s) => s.numero)).toEqual([1, 2, 3])
+  })
+
+  it('renders a point added under a fixed sous-section', () => {
+    const r = customRapport()
+    const step = r.customSteps!.find((s) => s.id === 'conclusion')!
+    step.fields.push({
+      id: 'annexes-a',
+      label: 'Attestation',
+      parentId: 'annexes',
+      prefix: 'a/',
+      placeholder: '',
+      examples: [],
+    })
+    r.sections.conclusion = { 'annexes-a': 'Voir attestation' }
+
+    const part = buildReportParts(r).find((p) => p.key === 'conclusion')!
+    const annexes = part.sousSections?.find((s) => s.editPath?.field === 'conclusion:annexes')
+    expect(annexes?.items).toEqual([
+      expect.objectContaining({ titre: 'Attestation', prefix: 'a/', texte: 'Voir attestation' }),
+    ])
+  })
+
+  it('adds the new sous-titre to the sommaire', () => {
+    const r = customRapport()
+    const step = r.customSteps!.find((s) => s.id === 'introduction')!
+    step.fields.push({ id: 'extra', label: 'Mon sous-titre', placeholder: '', examples: [] })
+    const parts = buildReportParts(r)
+    const entries = buildSommaireEntries(parts, { introduction: 3 })
+    expect(entries.map((e) => e.label)).toContain('1. Mon sous-titre')
+  })
+
+  it('leaves the fixed document untouched when no field was added', () => {
+    const r = customRapport()
+    const before = buildReportParts(bareRapport())
+    const after = buildReportParts(r)
+    // Step titres differ by design in a custom plan — only the blocks must match.
+    expect(after.find((p) => p.key === 'introduction')?.sousSections).toEqual(
+      before.find((p) => p.key === 'introduction')?.sousSections,
+    )
+    expect(after.find((p) => p.key === 'conclusion')?.sousSections).toEqual(
+      before.find((p) => p.key === 'conclusion')?.sousSections,
+    )
   })
 })
 

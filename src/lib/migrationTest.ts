@@ -1,3 +1,4 @@
+import { newId } from './id'
 import { getDb, loadReportData, loadImage, deleteReport } from './storageV3'
 import { createRapport } from './demo'
 
@@ -105,8 +106,8 @@ async function runMigrationTestSuite(): Promise<TestResult[]> {
   let storedImageId2 = ''
 
   await test('Store report with multiple image Blobs and references', async () => {
-    storedImageId1 = `img_${crypto.randomUUID()}`
-    storedImageId2 = `img_${crypto.randomUUID()}`
+    storedImageId1 = `img_${newId()}`
+    storedImageId2 = `img_${newId()}`
 
     // Create 2 test blobs
     const res1 = await fetch(TEST_PNG)

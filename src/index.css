@@ -35,7 +35,28 @@
     @apply rounded-lg border border-line bg-cream p-3;
   }
   .page-window {
-    @apply relative mx-auto h-[1123px] w-[794px] overflow-hidden bg-white py-[80px] text-[#1f1d1a] shadow-[0_2px_16px_rgba(61,56,50,0.14)] print:h-[297mm] print:w-[210mm] print:shadow-none;
+    @apply relative mx-auto h-[1123px] w-[794px] overflow-hidden bg-white pt-[120px] pb-[80px] text-[#1f1d1a] shadow-[0_2px_16px_rgba(61,56,50,0.14)] print:h-[297mm] print:w-[210mm] print:shadow-none;
+  }
+
+  /* The preview scrolls to a section on entering Aperçu; the app's header is
+     sticky, so without this the section title lands underneath it and looks
+     like it vanished. */
+  .a4-page[data-part] {
+    scroll-margin-top: 7.5rem;
+  }
+
+  /* Justified French text has long words and few break opportunities. Without
+     hyphenation the browser stretches the spaces instead, and a text-heavy page
+     reads as a wall with rivers of white running down it. `lang="fr"` on the
+     page roots gives the hyphenation dictionary a language to work with. */
+  .a4-page {
+    hyphens: auto;
+    -webkit-hyphens: auto;
+    overflow-wrap: break-word;
+  }
+
+  .a4-page p {
+    text-wrap: pretty;
   }
 
   /* Empty preview text editors show their hint faintly instead of sitting as
@@ -204,6 +225,19 @@ html.dark {
     page-break-after: always;
   }
 
+  /* The orange cover band: pad from the value set in l'aperçu, and keep it
+     full-bleed in print. The fixed-height cover otherwise resets the reset,
+     so an inline margin would not print — and the chosen padding was being
+     overridden, making the band the same size on paper no matter what. */
+  [data-part="couverture"] [class*="bg-[#ed7d31]"] {
+    /* A little taller on paper than on screen, still driven by the
+       "Bandeau orange" control used in l'aperçu. */
+    padding-top: max(calc(var(--cover-banner-padding, 16px) * 1.35), 28px) !important;
+    padding-bottom: max(calc(var(--cover-banner-padding, 16px) * 1.35), 28px) !important;
+    margin-left: -2.5rem !important;
+    margin-right: -2.5rem !important;
+  }
+
   /* Lock cover page strictly to 1 page in print */
   [data-part="couverture"] {
     height: 297mm !important;
@@ -260,8 +294,13 @@ html.dark {
     display: none !important;
   }
 
-  .page-window:not([data-part="couverture"]) {
-    overflow: visible !important;
+  /* Each window holds the WHOLE document translated to one slice. Its clip is
+     what shows only that slice: with overflow visible on paper, the entire
+     document spills out of every sheet, overwriting the following pages — the
+     overflowing text of a plain section makes the next page disappear. Keep the
+     same clip on screen and in print. */
+  .page-window {
+    overflow: hidden !important;
   }
 
   /* iOS Safari writing-mode:vertical-rl workaround: the ribbon text must have an

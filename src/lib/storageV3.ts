@@ -1,3 +1,4 @@
+import { newId } from './id'
 import { openDB, type IDBPDatabase } from 'idb'
 import type { ReportMeta, ReportData, StoredImage, Rapport, ImageReference, SectionImage, Settings } from '../types'
 import { progressOf } from './progress'
@@ -378,7 +379,7 @@ async function migrateOneReport(rapport: Rapport): Promise<void> {
           console.warn('[Migration] Ignoring an invalid/remote image data URL.')
           continue
         }
-        const storedImageId = `img_${crypto.randomUUID()}`
+        const storedImageId = `img_${newId()}`
 
         // Convert Base64 → Blob
         const { blob, mimeType } = await base64ToBlob(oldImg.dataUrl)
@@ -588,7 +589,7 @@ async function splitRapportImages(
       }
       const { blob, mimeType } = await dataUrlToBlob(img.dataUrl)
       const { width, height } = await getImageDimensions(img.dataUrl)
-      const imageId = `img_${crypto.randomUUID()}`
+      const imageId = `img_${newId()}`
       stored.push({
         id: imageId,
         reportId,

@@ -86,7 +86,7 @@ export function WorkspaceEditor({
 
   return (
     <>
-            <div className={cx('mx-auto w-full max-w-5xl flex-1', dense ? 'px-3 py-6' : 'px-4 py-6 md:px-10 md:py-8')}>
+            <div className={cx('mx-auto w-full max-w-5xl flex-1', dense ? 'px-3 pt-12 pb-32' : 'px-4 pt-12 pb-32 md:px-10 md:pt-16 md:pb-40')}>
               <p className="mb-7 text-sm leading-relaxed text-muted">{step.consigne}</p>
               {/* The organigramme format switch makes sense only for the section
                   that IS the organigramme — showing it on every custom step made
@@ -209,7 +209,7 @@ export function WorkspaceEditor({
               )}
             </div>
             <div
-              className="sticky bottom-0 flex items-center justify-between border-t border-line bg-cream/90 px-4 md:px-10 pt-3 backdrop-blur-sm"
+              className="sticky bottom-0 flex items-center justify-between border-t border-line bg-cream px-4 md:px-10 pt-5"
               style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
             >
               <Button size="sm" disabled={!prev} onClick={() => prev && setStepId(prev.id)}>

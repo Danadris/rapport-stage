@@ -1,3 +1,4 @@
+import { newId } from '../lib/id'
 import type { Organigramme, Rapport, WizardStep } from '../types'
 import { emptyCouverture } from '../types'
 import { materializeSteps } from '../lib/blockModel'
@@ -16,7 +17,7 @@ export function usePlanEditing({
 }) {
   const handleAddStep = () => {
     const working = rapport.customSteps ?? materializeSteps()
-    const id = crypto.randomUUID()
+    const id = newId()
     const newStep = {
       id: `custom-${id}`,
       numero: String(working.length + 1).padStart(2, '0'),
@@ -124,7 +125,7 @@ export function usePlanEditing({
       const steps = r.customSteps ? r.customSteps : materializeSteps()
       const updated = steps.map((s) => {
         if (s.id !== stepId) return s
-        const newFieldId = crypto.randomUUID()
+        const newFieldId = newId()
         return {
           ...s,
           fields: [...s.fields, { id: newFieldId, label: 'Nouveau sous-titre', placeholder: 'Vos notes pour cette section…', examples: [] }],
@@ -181,7 +182,7 @@ export function usePlanEditing({
           ...s,
           fields: [
             ...s.fields,
-            { id: crypto.randomUUID(), label: '', placeholder: 'Vos notes pour ce point…', examples: [], parentId: parentFieldId, prefix },
+            { id: newId(), label: '', placeholder: 'Vos notes pour ce point…', examples: [], parentId: parentFieldId, prefix },
           ],
         }
       })
